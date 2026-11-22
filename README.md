@@ -1,12 +1,11 @@
 # Lucidly
 
 [![CI](https://github.com/vale-dinap/lucidly/actions/workflows/ci.yml/badge.svg)](https://github.com/vale-dinap/lucidly/actions/workflows/ci.yml)
-
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/vale-dinap/lucidly)
 
 *See what your AI agent is doing, at a glance.*
 
-https://github.com/user-attachments/assets/6ceb52e7-eb58-4223-adba-d6a04d61b263
+https://github.com/user-attachments/assets/dd8cafdc-d2dd-4648-995b-8f1646920e01
 
 ## Quick start
 
@@ -51,6 +50,8 @@ Every item in the view, whether a planned step, a subtask or a blocker, is linke
 **Agent-agnostic design.** Lucidly works by reading agent output, not by depending on a specific agent's internals. Support for different agents and frameworks is meant to be added through lightweight adapters that teach Lucidly how to recognize each one's output.
 
 ## See it in action
+
+![**A session from start to finish.** Lucidly following a Claude Code session live: the agent asks which feature to build, gets an answer, and works through the steps while the orb shows what it's doing now. *Waiting time trimmed and sped up; the on-screen timer shows the real time.*](https://github.com/user-attachments/assets/6ceb52e7-eb58-4223-adba-d6a04d61b263)
 
 All of these show a made-up demo session (`scripts/demo-session.mjs`).
 
