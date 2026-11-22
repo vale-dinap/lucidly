@@ -51,9 +51,12 @@ Every item in the view, whether a planned step, a subtask or a blocker, is linke
 
 ## See it in action
 
-![**A session from start to finish.** Lucidly following a Claude Code session live: the agent asks which feature to build, gets an answer, and works through the steps while the orb shows what it's doing now. *Waiting time trimmed and sped up; the on-screen timer shows the real time.*](https://github.com/user-attachments/assets/6ceb52e7-eb58-4223-adba-d6a04d61b263)
+**A session from start to finish.** Lucidly following a Claude Code session live: the agent asks which feature to build, gets an answer, and works through the steps while the orb shows what it's doing now. *Waiting time trimmed and sped up; the on-screen timer shows the real time.*
 
-All of these show a made-up demo session (`scripts/demo-session.mjs`).
+https://github.com/user-attachments/assets/6ceb52e7-eb58-4223-adba-d6a04d61b263
+
+
+All the media below show a made-up demo session (`scripts/demo-session.mjs`).
 
 **Glance**, the default view: how the agent is doing, at a glance. The orb says what it is doing now, and the task under way unfolds into its steps, from your request to the goal, with the steps still to come.
 
