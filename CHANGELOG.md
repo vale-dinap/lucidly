@@ -4,6 +4,10 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- **A new icon:** a path from a start point to an amber goal. It's in the browser tab, the top bar, the empty page and the README.
+
 ## [0.5.0] - 2026-11-11
 
 ### Added

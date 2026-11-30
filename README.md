@@ -1,3 +1,5 @@
+<img src="docs/media/icon-240.png" alt="Lucidly logo" width="96" height="96" />
+
 # Lucidly
 
 [![CI](https://github.com/vale-dinap/lucidly/actions/workflows/ci.yml/badge.svg)](https://github.com/vale-dinap/lucidly/actions/workflows/ci.yml)
