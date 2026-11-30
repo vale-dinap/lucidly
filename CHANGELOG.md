@@ -4,9 +4,12 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-11-30
+
 ### Changed
 
 - **A new icon:** a path from a start point to an amber goal. It's in the browser tab, the top bar, the empty page and the README.
+- **The README opens with an explainer video**, and the screen capture moved to *See it in action*.
 
 ## [0.5.0] - 2026-11-11
 
@@ -78,6 +81,7 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 First public release.
 
+[0.5.1]: https://github.com/vale-dinap/lucidly/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/vale-dinap/lucidly/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/vale-dinap/lucidly/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/vale-dinap/lucidly/compare/v0.2.0...v0.3.0
