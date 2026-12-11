@@ -92,6 +92,8 @@ export interface ToolStartEvent extends EventBase {
   via?: 'command';
   /** A long shell command split into readable parts (its shell lines, a script it runs, content it writes). */
   parts?: CommandPart[];
+  /** Characters of the call as the agent wrote it (tool name and input): for splitting costs. */
+  size?: number;
 }
 
 /** A piece of a shell command: see `commandParts` in the shell adapter. */
@@ -133,6 +135,8 @@ export interface NoticeEvent extends EventBase {
   text: string;
   /** Stops the agent from progressing (refusal, usage limit...): shown as a blocker. */
   blocking?: boolean;
+  /** The agent's context was compacted (summarized): what it held before is gone. */
+  compact?: boolean;
 }
 
 export interface TurnEndEvent extends EventBase {
@@ -151,6 +155,16 @@ export interface UsageEvent extends EventBase {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** Of the cache writes, those kept for an hour (the rest last 5 minutes): they cost more. */
+  cacheWrite1h?: number;
+  /** Of the output, thinking tokens, when reported. */
+  thinking?: number;
+  /** Fast mode (a higher price). */
+  fast?: boolean;
+  /** Where it ran, when not anywhere ("us": US-only inference, a higher price). */
+  geo?: string;
+  /** The effort level it ran at ("low" to "max"), when known. */
+  effort?: string;
   /**
    * Not a new response: the true output count of the scope's last response, from a summary
    * the agent wrote afterwards (Claude Code's subagent transcripts sometimes keep only the

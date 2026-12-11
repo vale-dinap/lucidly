@@ -29,6 +29,37 @@ export interface TokenUsage {
   cacheWrite: number;
   /** Model responses counted. */
   responses: number;
+  /** Of the output, thinking tokens (as far as reported). */
+  thinking?: number;
+  /** Estimated cost at API list prices, in USD (responses whose model has a known price). */
+  usd?: number;
+  /** Goals, steps and subtasks: what their failed actions cost (each call, and its error read back). */
+  failUsd?: number;
+}
+
+/** Where the money went (estimated, at API list prices), for the whole run. */
+export interface Spend {
+  /** Date of the price list. */
+  asOf: string;
+  /** Models priced from your own price file instead (`--prices`). */
+  custom?: string[];
+  /** USD by kind of token. */
+  byPart: { input: number; write5m: number; write1h: number; read: number; output: number };
+  /** USD by effort level ("" when unknown). */
+  byEffort: Record<string, number>;
+  /**
+   * USD by what it paid for: a tool call kind ("read", "command"...), or "words" (the agent's
+   * text), "thinking", "prompt" (your messages), "plan" (planning tools), "base" (system prompt,
+   * tools, memory, reminders) or "rebuilt" (context written again after the cache was lost).
+   * Each split into output, fresh input (with cache writes) and cache reads.
+   */
+  byCat: Record<string, { out: number; fresh: number; read: number }>;
+  /** Of the total, subagents' responses. */
+  sub: number;
+  /** Failed actions: their calls and their errors read back. */
+  failed: number;
+  /** Models without a known price: their tokens are left out of every cost. */
+  unpriced: string[];
 }
 
 export interface RunUsage extends TokenUsage {
@@ -39,6 +70,7 @@ export interface RunUsage extends TokenUsage {
   /** [epoch minute, input + cache write + output tokens] for recent minutes, oldest first. */
   perMinute: [number, number][];
   lastAt?: string;
+  spend?: Spend;
 }
 
 export interface ViewNode {
@@ -82,6 +114,8 @@ export interface ViewNode {
   /** Goals, steps and subtasks: tokens used inside, and the models that produced them. */
   usage?: TokenUsage;
   models?: string[];
+  /** Actions: what they cost directly, in USD (the call, and its result read back). */
+  usd?: number;
   /** File edits: lines added and removed. */
   diff?: { add: number; del: number };
   /** Goals: stated intent and final outcome. */

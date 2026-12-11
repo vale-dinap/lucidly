@@ -124,6 +124,8 @@ For Claude Code, the transcript on disk is already a full history. Lucidly can r
 | `src/core/text.ts` | heuristics: intent titles, plan extraction, step matching, deviation cues |
 | `src/core/engine.ts` | the reducer: events → nodes, patches, raw chunks |
 | `src/core/model.ts` | view model types shared with the UI |
+| `src/core/prices.ts` | model prices (API list prices, overridable) and the cost of one response |
+| `src/core/cost.ts` | the cost ledger: splits each response's cost among what it paid for |
 | `src/adapters/claude-code.ts`, `claude-tools.ts` | Claude Code records → events; tool kinds and labels |
 | `src/adapters/text.ts` | plain-text heuristics for any agent |
 | `src/sources/tail.ts` | incremental, UTF-8-safe file follower |
@@ -159,6 +161,21 @@ A failed activity is queued on its unit. The next successful activity in that un
 ### Subagent output tokens
 
 Claude Code's subagent transcripts sometimes record only the streaming placeholder (3 to 8 tokens) as the output count of a response. The Agent tool's result in the main transcript has the real `usage` of the subagent's last response. The adapter emits it as a `usage` event with `final: true`. The engine keeps, per scope, the last recorded output and the final one, and credits `max(0, final − last)` as a correction. The correction is reconciled on every event, so the result is the same whichever transcript is read first. Earlier responses can still be undercounted when their own records hold placeholders, because nothing reports their true counts.
+
+### Cost estimates
+
+Each `usage` event carries what prices a response: its model, fresh input, cache writes (and how many last an hour), cache reads, output (and how much of it was thinking), and, when reported, fast mode, US-only inference and the effort level. `core/prices.ts` prices it at the first-party API list prices (dated `PRICES_AS_OF`): cache writes cost 1.25× the input price for 5 minutes and 2× for an hour, cache reads 0.025× to 0.1× depending on the model, Claude Haiku 5.5 has higher rates for prompts over 100K tokens, fast mode doubles the price on the models that have it, and US-only inference costs 1.1×. A model without a known price adds no cost, and is listed in `spend.unpriced`. `--prices <file>` replaces or adds prices (USD per million tokens; rates left out follow from the input price).
+
+The cost lands where the tokens do: on the run, its model, the effort level, and every task, step and subtask the response happened in (`usage.usd`), and subagents' responses on their subagent. Checked against Claude Code's own figure (its `cost-state` records, written per process): the same token counts give the same dollars to the cent, and a whole session comes out about 5% lower, since Claude Code also pays for calls the transcript doesn't record (compaction summaries, titles).
+
+`core/cost.ts` then splits each response's cost among what it paid for, per agent (each subagent has its own context):
+- **output**: thinking (exact, when reported), then the agent's words and each tool call's input, by size;
+- **fresh input** (input and cache writes): what came in since the agent's previous response, by size: that response's words, calls and thinking (all read back), tool results and your messages. When the cache read falls under half the previous prompt (past 20K tokens), the cache was lost (a pause past its lifetime, a model switch): the context written again is `rebuilt`;
+- **cache reads**: everything in context since the last compaction, by size.
+
+Sizes are estimated at 2.5 characters per token, and an image at 1,600 tokens. That was measured on real sessions by regressing how much the prompt grows between responses on what arrived in between: 2.2 to 2.7 characters per token for text, about 1,500 to 1,800 tokens per image, and exactly one token per thinking token (thinking stays in context). What no content accounts for is the `base`: the system prompt, tool definitions, memory, skills, compaction summaries and the files restored after one. In real sessions it is a floor of 45K to 110K tokens per prompt, reached right after a session starts or compacts, that grows only slowly afterwards.
+
+Each action's share (its call and its result) is its direct cost (`node.usd`). A failed action's direct cost counts as failure cost (`usage.failUsd` on its step, task and subagent, `spend.failed` for the run), whether or not something worked afterwards. The run's `spend` also has the totals by kind of token, by effort level, by category (tool kinds, `words`, `thinking`, `prompt`, `plan`, `base`, `rebuilt`) and for subagents.
 
 ### Background subagents
 

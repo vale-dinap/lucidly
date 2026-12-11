@@ -218,6 +218,40 @@ test('token usage is counted once per message and credited to the step and subag
   assert.equal(agent.usage!.output, 20);
 });
 
+test('usage carries what prices a response: cache write lifetimes, thinking, speed, region, effort', () => {
+  const a = new ClaudeCodeAdapter();
+  const evs = [
+    { type: 'user', uuid: 'u1', cwd: '/x', sessionId: 's', message: { content: 'Check the build please' } },
+    {
+      type: 'assistant',
+      uuid: 'a1',
+      effort: 'xhigh',
+      message: {
+        id: 'm1',
+        model: 'claude-opus-5-5',
+        content: [{ type: 'tool_use', id: 'T1', name: 'Bash', input: { command: 'npm run build' } }],
+        usage: {
+          input_tokens: 2,
+          output_tokens: 900,
+          cache_read_input_tokens: 150_000,
+          cache_creation_input_tokens: 3000,
+          cache_creation: { ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 2000 },
+          output_tokens_details: { thinking_tokens: 400 },
+          speed: 'fast',
+          inference_geo: 'us',
+        },
+      },
+    },
+    { type: 'system', uuid: 'c1', subtype: 'compact_boundary' },
+  ].flatMap((r) => a.push(r));
+  evs.push(...a.flush());
+  const u = evs.find((e) => e.type === 'usage');
+  assert.deepEqual(u, { type: 'usage', model: 'claude-opus-5-5', input: 2, output: 900, cacheRead: 150_000, cacheWrite: 3000, cacheWrite1h: 2000, thinking: 400, fast: true, geo: 'us', effort: 'xhigh' });
+  const t = evs.find((e) => e.type === 'tool.start');
+  assert.equal(t?.type === 'tool.start' && t.size, 'Bash'.length + JSON.stringify({ command: 'npm run build' }).length);
+  assert.ok(evs.some((e) => e.type === 'notice' && e.compact));
+});
+
 test('an edit carries its recorded diff hunks through to the result and the action counts', () => {
   const a = new ClaudeCodeAdapter();
   const e = new Engine();

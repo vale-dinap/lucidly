@@ -64,10 +64,14 @@ const ICON: Record<string, string> = {
   waiting: '⏸',
 };
 
+/** An estimated cost in dollars: "≈$0.42". */
+const money = (usd: number) => `≈$${usd < 0.01 ? '0.01' : usd.toFixed(2)}`;
+
 export function outline(e: Engine, opts: { goals?: number; activities?: boolean } = {}): string {
   const out: string[] = [];
   const r = e.run;
-  out.push(`${r.title ?? 'Run'} — ${r.agent ?? 'agent'} · ${r.status} · ${r.goals.length} goals · ${r.eventCount} events`);
+  const usd = r.usage?.usd;
+  out.push(`${r.title ?? 'Run'} — ${r.agent ?? 'agent'} · ${r.status} · ${r.goals.length} goals · ${r.eventCount} events${usd ? ` · ${money(usd)} at API prices` : ''}`);
   const show = (id: string, depth: number) => {
     const n = e.nodes.get(id);
     if (!n) return;
@@ -76,7 +80,9 @@ export function outline(e: Engine, opts: { goals?: number; activities?: boolean 
       if (opts.activities) out.push(`${pad}${ICON[n.status] ?? '·'} ${n.title}${n.retry ? ' (retry)' : ''}${n.issue ? ` — ${n.issue}` : ''}`);
       return;
     }
-    const stats = n.stats && n.type !== 'goal' ? `  [${n.stats.actions} actions${n.stats.errors ? `, ${n.stats.errors} errors` : ''}]` : '';
+    const cost = n.usage?.usd ? `${money(n.usage.usd)}${n.usage.failUsd ? `, ${money(n.usage.failUsd)} on failures` : ''}` : '';
+    const facts = [n.stats && n.type !== 'goal' ? `${n.stats.actions} actions${n.stats.errors ? `, ${n.stats.errors} errors` : ''}` : '', cost].filter(Boolean);
+    const stats = facts.length ? `  [${facts.join(', ')}]` : '';
     const origin = n.origin && n.origin !== 'inferred' && n.origin !== 'plan' ? ` (${n.origin})` : '';
     out.push(`${pad}${ICON[n.status] ?? '·'} ${n.type === 'goal' ? 'GOAL ' : n.type === 'step' ? '' : n.type + ': '}${n.title}${origin}${stats}`);
     if (n.type === 'goal' && n.intent) out.push(`${pad}    intent: ${n.intent}`);

@@ -207,6 +207,13 @@ export class ClaudeCodeAdapter implements Adapter {
       cacheRead: Number(u.cache_read_input_tokens) || 0,
       cacheWrite: Number(u.cache_creation_input_tokens) || 0,
     };
+    const w1h = u.cache_creation?.ephemeral_1h_input_tokens;
+    if (typeof w1h === 'number' && w1h > 0) ev.cacheWrite1h = w1h;
+    const think = u.output_tokens_details?.thinking_tokens;
+    if (typeof think === 'number') ev.thinking = think;
+    if (u.speed === 'fast') ev.fast = true;
+    if (typeof u.inference_geo === 'string' && u.inference_geo !== 'global' && u.inference_geo !== 'not_available') ev.geo = u.inference_geo;
+    if (typeof rec.effort === 'string' && rec.effort) ev.effort = rec.effort;
     if (this.scope) ev.scope = this.scope;
     if (rec.timestamp) ev.ts = rec.timestamp;
     this.pendingUsage = { id, ev };
@@ -348,6 +355,7 @@ export class ClaudeCodeAdapter implements Adapter {
       ...(s.via ? { via: s.via } : {}),
       ...(parts ? { parts } : {}),
       raw: s.raw,
+      size: name.length + JSON.stringify(input).length,
     });
   }
 
@@ -359,7 +367,7 @@ export class ClaudeCodeAdapter implements Adapter {
       if (!this.turnEnded) emit({ type: 'turn.end' });
       this.turnEnded = true;
     } else if (sub === 'compact_boundary') {
-      emit({ type: 'notice', level: 'info', text: 'Context compacted' });
+      emit({ type: 'notice', level: 'info', text: 'Context compacted', compact: true });
     } else if (sub.startsWith('model_refusal') || sub === 'refusal') {
       const why = rec.apiRefusalExplanation ? `: ${rec.apiRefusalExplanation}` : '';
       emit({ type: 'notice', level: 'error', text: `Request refused by the model${why}`, blocking: true });

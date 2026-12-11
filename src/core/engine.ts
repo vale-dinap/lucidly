@@ -9,10 +9,22 @@ import type {
   ToolStartEvent,
   UsageEvent,
 } from './events.ts';
-import type { ActionRow, Chunk, ChunkKind, NodeStatus, NodeType, Patch, RunInfo, Snapshot, TokenUsage, ViewNode } from './model.ts';
+import type { ActionRow, Chunk, ChunkKind, NodeStatus, NodeType, Patch, RunInfo, Snapshot, Spend, TokenUsage, ViewNode } from './model.ts';
+import { CAT_PLAN, CAT_PROMPT, CAT_THINKING, CAT_WORDS, CHARS_PER_TOKEN, CostLedger, estTokens } from './cost.ts';
+import { PRICES_AS_OF, costOf, customPrices } from './prices.ts';
 
 const MAX_PATCH_LINES = 2000;
 const zeroUsage = (): TokenUsage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, responses: 0 });
+const zeroSpend = (): Spend => ({
+  asOf: PRICES_AS_OF,
+  ...(customPrices().length ? { custom: customPrices() } : {}),
+  byPart: { input: 0, write5m: 0, write1h: 0, read: 0, output: 0 },
+  byEffort: {},
+  byCat: {},
+  sub: 0,
+  failed: 0,
+  unpriced: [],
+});
 import {
   extractPlan,
   firstLine,
@@ -97,6 +109,8 @@ export class Engine {
   private calls = new Map<string, CallRef>();
   private scopes = new Map<string, string>();
   private orphans = new Map<string, LucidlyEvent[]>();
+  /** Splits each response's cost among what it paid for, per agent. */
+  private ledger = new CostLedger();
 
   apply(ev: LucidlyEvent): void {
     if (ev.scope && !this.scopes.has(ev.scope)) {
@@ -150,7 +164,60 @@ export class Engine {
         this.onUsage(ev);
         break;
     }
+    this.track(ev);
     this.syncRunPointers();
+  }
+
+  /** Notes what each agent writes and reads, to split its responses' cost (see core/cost.ts). */
+  private track(ev: LucidlyEvent): void {
+    const agent = ev.scope ?? '';
+    switch (ev.type) {
+      case 'agent.text':
+        this.ledger.out(agent, CAT_WORDS, estTokens(ev.text));
+        break;
+      case 'agent.thinking':
+        this.ledger.out(agent, CAT_THINKING, estTokens(ev.text));
+        break;
+      case 'plan.set':
+      case 'plan.update':
+        this.ledger.out(agent, CAT_PLAN, (ev.raw?.length ?? 0) / CHARS_PER_TOKEN);
+        break;
+      case 'tool.start': {
+        const n = this.nodes.get(this.calls.get(ev.callId)?.node ?? '');
+        const size = ev.size ?? (ev.raw ?? ev.detail ?? ev.label).length;
+        this.ledger.out(agent, ev.kind, size / CHARS_PER_TOKEN, n?.type === 'activity' ? n.id : undefined);
+        break;
+      }
+      case 'tool.end': {
+        const n = this.nodes.get(this.calls.get(ev.callId)?.node ?? '');
+        if (n) this.ledger.fresh(agent, n.kind ?? 'other', estTokens(ev.output ?? ''), n.type === 'activity' ? n.id : undefined);
+        break;
+      }
+      case 'user.prompt':
+        this.ledger.fresh(agent, CAT_PROMPT, estTokens(ev.raw ?? ev.text));
+        break;
+      case 'notice':
+        if (ev.compact) this.ledger.compact(agent);
+        break;
+    }
+  }
+
+  /** A failed action's cost (its call, its error read back) counts for its step, task and the run. */
+  private addFail(id: string, usd: number): void {
+    if (!(usd > 0)) return;
+    const ru = (this.run.usage ??= { ...zeroUsage(), byModel: {}, perMinute: [] });
+    (ru.spend ??= zeroSpend()).failed += usd;
+    let p = this.nodes.get(id)?.parent;
+    while (p) {
+      const n = this.nodes.get(p);
+      if (!n) break;
+      if (n.type === 'goal' || n.type === 'step' || n.type === 'subtask') {
+        const u = (n.usage ??= zeroUsage());
+        u.failUsd = (u.failUsd ?? 0) + usd;
+        this.dirty.add(n.id);
+      }
+      p = n.parent ?? undefined;
+    }
   }
 
   applyAll(events: LucidlyEvent[]): void {
@@ -162,7 +229,12 @@ export class Engine {
     return {
       ...this.run,
       goals: [...this.run.goals],
-      usage: u && { ...u, byModel: structuredClone(u.byModel), perMinute: u.perMinute.map((p) => [p[0], p[1]] as [number, number]) },
+      usage: u && {
+        ...u,
+        byModel: structuredClone(u.byModel),
+        perMinute: u.perMinute.map((p) => [p[0], p[1]] as [number, number]),
+        ...(u.spend ? { spend: structuredClone(u.spend) } : {}),
+      },
     };
   }
 
@@ -333,21 +405,27 @@ export class Engine {
 
   /** Adds a response's tokens to the run, its model, and every goal/step/subtask it happened in. */
   /** Per subagent scope: last recorded output, the true final one, and the correction applied. */
-  private outFix = new Map<string, { last: number; final?: number; applied: number; model: string }>();
+  private outFix = new Map<string, { last: number; final?: number; applied: number; model: string; fast?: boolean; geo?: string; effort?: string }>();
 
   private onUsage(ev: UsageEvent): void {
     if (ev.scope) {
       const f = this.outFix.get(ev.scope) ?? { last: 0, applied: 0, model: ev.model };
       this.outFix.set(ev.scope, f);
       if (ev.final) f.final = ev.output;
-      else f.last = ev.output;
+      else {
+        f.last = ev.output;
+        // The correction is priced as the subagent's last response was.
+        f.fast = ev.fast;
+        f.geo = ev.geo;
+        f.effort = ev.effort;
+      }
       if (ev.model && (ev.final || !f.model)) f.model = ev.model;
       // Without a model to file it under, wait for the subagent's own records.
       const want = f.final === undefined || !f.model ? 0 : Math.max(0, f.final - f.last);
       const d = want - f.applied;
       f.applied = want;
       if (ev.final || d) {
-        if (d) this.credit({ type: 'usage', scope: ev.scope, model: f.model, input: 0, output: d, cacheRead: 0, cacheWrite: 0 }, false);
+        if (d) this.credit({ type: 'usage', scope: ev.scope, model: f.model, input: 0, output: d, cacheRead: 0, cacheWrite: 0, fast: f.fast, geo: f.geo, effort: f.effort }, false);
         if (ev.final) return;
       }
     }
@@ -355,16 +433,20 @@ export class Engine {
   }
 
   private credit(ev: UsageEvent, response: boolean): void {
+    const cost = costOf(ev.model, ev);
     const add = (u: TokenUsage) => {
       u.input += ev.input;
       u.output += ev.output;
       u.cacheRead += ev.cacheRead;
       u.cacheWrite += ev.cacheWrite;
       if (response) u.responses++;
+      if (ev.thinking) u.thinking = (u.thinking ?? 0) + ev.thinking;
+      if (cost) u.usd = (u.usd ?? 0) + cost.total;
     };
     const ru = (this.run.usage ??= { ...zeroUsage(), byModel: {}, perMinute: [] });
     add(ru);
     add((ru.byModel[ev.model] ??= zeroUsage()));
+    this.spend(ev, cost, response);
     if (!ev.scope && response) {
       ru.context = ev.input + ev.cacheRead + ev.cacheWrite;
       ru.contextModel = ev.model;
@@ -396,6 +478,40 @@ export class Engine {
         this.dirty.add(n.id);
       }
       id = n.parent ?? undefined;
+    }
+  }
+
+  /** The run's breakdown of a response's cost, and each action's share of it. */
+  private spend(ev: UsageEvent, cost: ReturnType<typeof costOf>, response: boolean): void {
+    const sp = ((this.run.usage ??= { ...zeroUsage(), byModel: {}, perMinute: [] }).spend ??= zeroSpend());
+    if (!cost) {
+      if (ev.model && ev.input + ev.output + ev.cacheRead + ev.cacheWrite > 0 && !sp.unpriced.includes(ev.model)) sp.unpriced.push(ev.model);
+    } else {
+      sp.byPart.input += cost.input;
+      sp.byPart.write5m += cost.write5m;
+      sp.byPart.write1h += cost.write1h;
+      sp.byPart.read += cost.read;
+      sp.byPart.output += cost.output;
+      const effort = ev.effort ?? '';
+      sp.byEffort[effort] = (sp.byEffort[effort] ?? 0) + cost.total;
+      if (ev.scope) sp.sub += cost.total;
+    }
+    const cat = (k: string) => (sp.byCat[k] ??= { out: 0, fresh: 0, read: 0 });
+    if (!response) {
+      // A late correction of a subagent's last output: its last words.
+      if (cost) cat(CAT_WORDS).out += cost.output;
+      return;
+    }
+    // The ledger follows every response, priced or not, to keep each agent's context in step.
+    for (const s of this.ledger.response(ev.scope ?? '', ev, cost)) {
+      if (!s.usd) continue;
+      cat(s.cat)[s.part] += s.usd;
+      const n = s.node ? this.nodes.get(s.node) : undefined;
+      if (!n) continue;
+      n.usd = (n.usd ?? 0) + s.usd;
+      this.dirty.add(n.id);
+      // A failed action's call and error, read back (its call's output counted when it failed).
+      if (n.status === 'failed' && s.part !== 'read') this.addFail(n.id, s.usd);
     }
   }
 
@@ -1020,6 +1136,8 @@ export class Engine {
     const uc = this.unitCtx(c.unit);
     if (!ev.ok) {
       node.issue = ev.rejected ? 'Rejected by user' : issueSummary(ev.output ?? '');
+      // What its call cost so far; its error, read back, is added when the agent reads it.
+      this.addFail(c.node, node.usd ?? 0);
       uc.failStreak++;
       uc.lastFail = { tool: c.tool, label: c.label };
       (uc.pendingFails ??= []).push(c.node);

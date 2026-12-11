@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Engine } from './core/engine.ts';
+import { overridePrices } from './core/prices.ts';
 import { actionList, outline } from './outline.ts';
 import { LucidlyServer } from './server/server.ts';
 import { RunSession } from './server/session.ts';
@@ -35,6 +36,7 @@ interface Args {
   errors: boolean;
   full: boolean;
   grep?: string;
+  prices?: string;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -73,6 +75,7 @@ function parseArgs(argv: string[]): Args {
     else if (x === '--errors') a.errors = true;
     else if (x === '--full') a.full = true;
     else if (x === '--grep') a.grep = next();
+    else if (x === '--prices') a.prices = next();
     else if (x === '--help' || x === '-h') a.command = 'help';
     else if (x.startsWith('-')) throw new Error(`Unknown option ${x}`);
     else rest.push(x);
@@ -98,6 +101,7 @@ Options:
   -p, --port <n>     Port (default 4545, or next free)
   --no-open          Don't open the browser
   --cwd <dir>        Project folder whose sessions to show (default: current folder)
+  --prices <file>    Your own model prices for cost estimates (JSON, USD per million tokens)
   --all              List sessions from all projects
   --text | --json    Force the format of piped input
   --goals <n>        outline: only the last n goals
@@ -147,6 +151,17 @@ async function main(): Promise<void> {
   if (args.command === 'help') {
     process.stdout.write(HELP);
     return;
+  }
+
+  if (args.prices) {
+    let o: unknown;
+    try {
+      o = JSON.parse(await readFile(args.prices, 'utf8'));
+    } catch (e) {
+      throw new Error(`--prices: can't read ${args.prices}: ${(e as Error).message}`);
+    }
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('--prices: the file should hold an object of models, e.g. {"claude-opus-5-5": {"input": 4, "output": 20}}');
+    overridePrices(o as Record<string, unknown>);
   }
 
   if (args.command === 'list') {

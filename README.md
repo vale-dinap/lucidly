@@ -134,7 +134,7 @@ my-agent | lucidly              # any agent that prints plain text
 lucidly --load run.lucidly.json # reopen a saved run
 ```
 
-Options: `--port <n>` (default 4545), `--no-open`, `--cwd <dir>`, `--text`/`--json` to force the piped format. For `actions`/`commands`: `--errors`, `--kind <k,…>`, `--grep <text>`, `--goals <n>` (last n tasks), and `--full` (complete multi-line commands, ready to copy).
+Options: `--port <n>` (default 4545), `--no-open`, `--cwd <dir>`, `--text`/`--json` to force the piped format, `--prices <file>` for your own model prices (see [Cost estimates](#cost-estimates)). For `actions`/`commands`: `--errors`, `--kind <k,…>`, `--grep <text>`, `--goals <n>` (last n tasks), and `--full` (complete multi-line commands, ready to copy).
 
 In the browser:
 - The **token meter** in the top bar is always visible: input and output tokens so far, the main agent's current context size, and the live rate per minute. Click it (or press `T`) for the breakdown: fresh input, cache writes and reads, output, a table per model, and tokens per minute over the last hour. Counts come from the transcripts, subagents included.
@@ -159,6 +159,19 @@ In the browser:
 Lucidly only reads. It binds to `127.0.0.1` and never sends anything to the agent.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works inside.
+
+## Cost estimates
+
+Lucidly estimates what each session, task, step, subagent and action would cost at the Claude API's list prices (as of 11 December 2026): input, cache writes (5-minute or 1-hour), cache reads and output, with each model's own rates. On a Pro or Max plan you don't pay per token, but it's still what the work is worth, and the way to compare models, effort levels and habits. `lucidly outline` shows it for each task and step.
+
+- **Exact per response, estimated per action.** Every response's tokens come from the transcript, so its cost is exact for its price list. Splitting it among the actions behind it is an estimate, from the sizes of what was written and read: the agent's words and thinking, each tool call and its result, your messages. What nothing visible accounts for (the system prompt, tools, memory, skills, compaction summaries) is *context overhead*, often a quarter of the total. Context written again after the cache expired (a long pause, a model switch) is *cache rebuilt*.
+- **Failures.** A failed action costs its call and its error read back, whether or not something worked afterwards. Steps and tasks add up their failures' cost.
+- **What's left out.** Calls Claude Code makes that its transcript doesn't record, such as compaction summaries and session titles, so a session comes out a few percent under Claude Code's own figure. Server tools priced per use (web search) aren't counted. A model Lucidly has no price for adds no cost.
+- **Your own prices.** `--prices prices.json` replaces or adds prices, in USD per million tokens. Rates you leave out follow from the input price (cache writes 1.25× and 2×, reads 0.1×):
+
+```json
+{ "claude-opus-5-5": { "input": 4, "output": 20, "write5m": 5, "write1h": 8, "read": 0.2 } }
+```
 
 ## Development
 
