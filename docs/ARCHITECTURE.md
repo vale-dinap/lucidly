@@ -86,7 +86,7 @@ Narration is matched to plan steps by keyword similarity and explicit references
 
 **Unplanned work.** Under a plan, narration that does not match a step is attached to the current step as a *segment*. It is promoted to a visible **subtask** when it shows deviation cues (fix, retry, missing, instead…) or follows a failure. Subagent calls are always subtasks, and their own activity is nested inside.
 
-**Blockers.** A failed tool call is an *issue* on the activity. It escalates to a **blocker** on repeated failure in the same step, on user rejection of an action, or on harness refusals and limits. A blocker is marked resolved when a later action in the same step succeeds.
+**Blockers.** A failed tool call is an *issue* on the activity. It escalates to a **blocker** on repeated failure in the same step, on user rejection of an action, or on harness refusals and limits. A blocker is marked resolved when a later action in the same step succeeds. Apart from blockers, a step **fails repeatedly** once its `stats.errors` (its fix subtasks and subagents included) reaches a threshold the page chooses (2 to 10, 4 by default): the page marks those steps, and while the current step is one of them with a failure not fixed yet, the run's state is `stuck` rather than `bad`.
 
 **Outcome.** Narration after the last action of a turn is the goal's *outcome* (shown at the end node), not a step.
 
@@ -108,7 +108,7 @@ Why a local web app:
 
 Protocol: `GET /api/s/:id/stream` (SSE) sends a full snapshot, then patches (changed nodes only), throttled. Raw text is never in the stream; `GET /api/s/:id/raw/:nodeId` fetches it when an item is expanded.
 
-Session tabs: only the tab on screen holds a run's full stream. `GET /api/tabs/stream?client=<page id>&runs=<ids>` (SSE, event `tabs`) sends the state of every run in the page's tabs (`core/summary.ts`: the reading of Glance's orb, plus running subagents and the title), then only what changed, also as time passes (working turns quiet, finished turns old). A run closed elsewhere is reported `gone`, and the page reopens it from its session file. `DELETE /api/s/:id?client=<page id>` closes a tab: the run stops unless another page shows it or has it in a tab. A run that can be opened again from its file stops by itself once no page has shown or listed it for 10 minutes.
+Session tabs: only the tab on screen holds a run's full stream. `GET /api/tabs/stream?client=<page id>&runs=<ids>&stuck=<n>` (SSE, event `tabs`) sends the state of every run in the page's tabs (`core/summary.ts`: the reading of Glance's orb, plus running subagents and the title; for `bad` and `stuck`, the current step and its failures, `stuck` from `n` failures in that step), then only what changed, also as time passes (working turns quiet, finished turns old). A run closed elsewhere is reported `gone`, and the page reopens it from its session file. `DELETE /api/s/:id?client=<page id>` closes a tab: the run stops unless another page shows it or has it in a tab. A run that can be opened again from its file stops by itself once no page has shown or listed it for 10 minutes.
 
 ## 5. Persistence
 

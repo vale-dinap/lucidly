@@ -148,10 +148,10 @@ test('writes require JSON and same origin', async () => {
 });
 
 /** Reads a tab stream until `want` matches a "tabs" event, then hands it back (the stream stays open). */
-function tabStream(client: string, runs: string[]) {
+function tabStream(client: string, runs: string[], query = '') {
   const events: any[] = [];
   let waiters: (() => void)[] = [];
-  const req = request({ host: '127.0.0.1', port: server.port, path: `/api/tabs/stream?client=${client}&runs=${runs.join(',')}` }, (res) => {
+  const req = request({ host: '127.0.0.1', port: server.port, path: `/api/tabs/stream?client=${client}&runs=${runs.join(',')}${query}` }, (res) => {
     let buf = '';
     res.setEncoding('utf8');
     res.on('data', (c) => {
@@ -209,6 +209,31 @@ test('session tabs: a live state per run, and a run closes once no tab has it', 
   // Opening it again gives a new run.
   const again = JSON.parse((await call('POST', '/api/open', { path: fixture })).body).run;
   assert.notEqual(again.id, id);
+});
+
+test('session tabs: failing repeatedly from as many failures in a step as the page chose', async () => {
+  // A session still under way, whose `npm test` has failed three times in a row.
+  const dir = mkdtempSync(join(tmpdir(), 'lucidly-stuck-'));
+  const file = join(dir, 'stuck.jsonl');
+  const at = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
+  const base = { sessionId: 'stuck', cwd: dir, isSidechain: false };
+  const lines: unknown[] = [{ ...base, type: 'user', timestamp: at(0), message: { role: 'user', content: 'Make the tests pass please' } }];
+  for (const i of [1, 2, 3]) {
+    const id = `toolu_${i}`;
+    lines.push({ ...base, type: 'assistant', timestamp: at(i * 10), message: { id: `m${i}`, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }] } });
+    lines.push({ ...base, type: 'user', timestamp: at(i * 10 + 2), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'FAIL', is_error: true }] } });
+  }
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const id = JSON.parse((await call('POST', '/api/open', { path: file })).body).run.id;
+  const states: Record<string, string> = {};
+  for (const [client, query] of [['stuck-2', '&stuck=2'], ['stuck-3', '&stuck=3'], ['stuck-4', '&stuck=4'], ['stuck-default', ''], ['stuck-bad', '&stuck=99']]) {
+    const t = tabStream(client, [id], query);
+    const e = await t.next((x) => x.runs[id]?.state);
+    states[client] = `${e.runs[id].state} ${e.runs[id].fails}`;
+    t.close();
+  }
+  assert.deepEqual(states, { 'stuck-2': 'stuck 3', 'stuck-3': 'stuck 3', 'stuck-4': 'bad 3', 'stuck-default': 'bad 3', 'stuck-bad': 'bad 3' });
+  server.closeRun(id);
 });
 
 test('session tabs: a run closed elsewhere is reported gone', async () => {

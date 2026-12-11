@@ -8,6 +8,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { extname, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RunSession } from './session.ts';
+import { STUCK_RANGE } from '../core/summary.ts';
 import type { Source } from '../sources/source.ts';
 import { ClaudeSessionSource, LIVE_MS, findSession, listSessions } from '../sources/claude-sessions.ts';
 
@@ -54,6 +55,8 @@ export interface LucidlyServerOptions {
 interface TabWatcher {
   client: string;
   runs: Set<string>;
+  /** The failures in a step that make it fail repeatedly, for this page (see runSummary). */
+  stuckAfter?: number;
   send: (data: unknown) => void;
   /** What it was last told, per run (JSON), so only changes are sent. */
   last: Map<string, string>;
@@ -172,7 +175,7 @@ export class LucidlyServer {
     const changed: Record<string, unknown> = {};
     for (const id of w.runs) {
       const run = this.runs.get(id);
-      const s = run ? run.summary(now) : { gone: true };
+      const s = run ? run.summary(now, w.stuckAfter) : { gone: true };
       const json = JSON.stringify(s);
       if (w.last.get(id) === json) continue;
       w.last.set(id, json);
@@ -262,7 +265,9 @@ export class LucidlyServer {
       const client = url.searchParams.get('client');
       if (!client) return send(res, 400, { error: 'client required' });
       const ids = (url.searchParams.get('runs') ?? '').split(',').filter(Boolean);
-      return this.tabStream(req, res, client, ids);
+      const stuck = Number(url.searchParams.get('stuck'));
+      const stuckAfter = Number.isInteger(stuck) && stuck >= STUCK_RANGE[0] && stuck <= STUCK_RANGE[1] ? stuck : undefined;
+      return this.tabStream(req, res, client, ids, stuckAfter);
     }
     if (path === '/api/sessions' && req.method === 'GET') {
       const all = url.searchParams.get('scope') === 'all';
@@ -318,11 +323,11 @@ export class LucidlyServer {
     });
   }
 
-  private tabStream(req: IncomingMessage, res: ServerResponse, client: string, ids: string[]): void {
+  private tabStream(req: IncomingMessage, res: ServerResponse, client: string, ids: string[], stuckAfter?: number): void {
     sseHead(res);
     // A page has one tab stream: a new one (its tabs changed) replaces the old.
     for (const w of this.watchers) if (w.client === client) this.watchers.delete(w);
-    const w: TabWatcher = { client, runs: new Set(ids), last: new Map(), send: (data) => res.write(`event: tabs\ndata: ${JSON.stringify(data)}\n\n`) };
+    const w: TabWatcher = { client, runs: new Set(ids), stuckAfter, last: new Map(), send: (data) => res.write(`event: tabs\ndata: ${JSON.stringify(data)}\n\n`) };
     this.watchers.add(w);
     const offs = ids.map((id) => this.runs.get(id)?.onChange(() => this.pushTabs(w))).filter((f): f is () => boolean => !!f);
     this.pushTabs(w);

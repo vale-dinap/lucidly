@@ -120,11 +120,14 @@ export class RunSession {
     return !!this.source?.path;
   }
 
-  /** The run's state for its tab, and its name: the session's title, or else its first request. */
-  summary(now = Date.now()): RunSummary & { title?: string } {
+  /**
+   * The run's state for its tab, and its name: the session's title, or else its first request.
+   * stuckAfter: the failures in a step that make it fail repeatedly, as the page chose.
+   */
+  summary(now = Date.now(), stuckAfter?: number): RunSummary & { title?: string } {
     const r = this.engine.run;
     const first = r.goals.length ? this.engine.nodes.get(r.goals[0])?.title : undefined;
-    return { ...runSummary(r, this.engine.nodes, now), title: r.title ?? first ?? this.label };
+    return { ...runSummary(r, this.engine.nodes, now, stuckAfter), title: r.title ?? first ?? this.label };
   }
 
   info(): RunInfoSummary {

@@ -4,6 +4,16 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- **Failing repeatedly:** a step that has failed 4 times or more (its fix subtasks and subagents included) is marked in every view: a red badge with a loop and the count in Glance and Simple, a *failed attempts* label in Detailed, a line in the side panel, and a count on its task and in the overview. Each step counts on its own, so long tasks don't add up their failures.
+- **A second, louder alert:** while the current step is failing repeatedly, the status pill, the tab and the Glance orb say so (the orb pulses like an alarm), and *Failing repeatedly* has its own sound (an Alarm by default). It rings when the step reaches the number, then again at each as many more; the failures in between ring as *Failed*.
+- **Choose the number:** *Failing repeatedly from N failures in a step*, from 2 to 10, in the Sounds popover.
+
+### Changed
+
+- The *In trouble* sound is now called *Failed*, and a blocker says how many attempts failed *in a row*, to tell it from a step's count.
+
 ## [0.5.1] - 2026-11-30
 
 ### Changed

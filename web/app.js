@@ -40,6 +40,8 @@ const S = {
   pinOv: localStorage.getItem('lucidly.pinOverview') !== '0', // pinned unless you unpinned it
   // Token heat: a green-to-red glow around tasks and steps by how many tokens they used.
   heat: localStorage.getItem('lucidly.heat') === '1',
+  // A step fails repeatedly from this many failures (its fix subtasks and subagents included): 2 to 10, 4 by default.
+  stuck: ((v) => (Number.isInteger(v) && v >= 2 && v <= 10 ? v : 4))(Number(localStorage.getItem('lucidly.stuckAfter'))),
   // Colour theme: 'system' (follows the OS), 'light' or 'dark'.
   theme: ['light', 'dark'].includes(localStorage.getItem('lucidly.theme')) ? localStorage.getItem('lucidly.theme') : 'system',
   // Zoom of the simple view (1 = normal), one of FLOW_ZOOMS.
@@ -398,6 +400,21 @@ const hasOpenIssue = (s) => openBlockers(s).length > 0 || unresolvedOf(s) > 0;
 /** Had trouble along the way, all of it got past. */
 const hasRecovered = (s) => !hasOpenIssue(s) && ((s.stats?.recovered ?? 0) > 0 || descendants(s, (c) => c.type === 'blocker').length > 0);
 const isUnresolved = (r) => r.status === 'failed' && !r.recovered;
+/** Failures in a step or subtask, its fix subtasks and subagents included. */
+const failsOf = (n) => n?.stats?.errors ?? 0;
+/** Failed again and again: a step (or a subagent's work) with as many failures as S.stuck, or more. */
+const isRepeated = (n) => failsOf(n) >= S.stuck;
+/** A task's steps that failed repeatedly, and their failures in all. */
+function repeatedIn(g) {
+  const steps = kids(g).filter((c) => c.type === 'step' && isRepeated(c));
+  return { steps, fails: steps.reduce((a, s) => a + failsOf(s), 0) };
+}
+const REPEAT_PATH = 'M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3';
+const repeatIcon = () => `<svg class="rep-i" viewBox="0 0 24 24" aria-hidden="true"><path d="${REPEAT_PATH}"/></svg>`;
+/** A step's (or subagent's) repeated failures in words, for tooltips and the side panel. */
+const repeatSay = (n) => `Failed ${failsOf(n)} times${n.type === 'step' ? ' in this step' : ''}: failing repeatedly (from ${S.stuck}, set in Sounds)`;
+/** A task's repeated failures in a few words: "9 failed attempts in 2 steps". */
+const repeatedText = (r) => `${plural(r.fails, 'failed attempt')} in ${plural(r.steps.length, 'step')}`;
 const hasAgent = (s) => descendants(s, (c) => c.type === 'subtask' && c.origin === 'subagent').length > 0;
 /** A question answered without doing anything. A task still in progress isn't one yet: it may be about to act. */
 const isQA = (g) => g.status !== 'active' && !kids(g).some((c) => c.type === 'step') && !(g.stats?.actions > 0);
@@ -410,7 +427,10 @@ function runState() {
   if (!r) return ['idle', 'No run'];
   if (S.downAt) return ['down', 'Server stopped'];
   const stale = isStale();
-  if (r.status === 'working' && r.currentStep && N(r.currentStep) && openBlockers(N(r.currentStep)).length) return ['blocked', 'Blocked'];
+  const step = r.status === 'working' ? N(r.currentStep) : null;
+  // The step under way failed again and again, and still does: the louder of the two.
+  if (step && !stale && hasOpenIssue(step) && isRepeated(step)) return ['stuck', `Failing repeatedly · ${failsOf(step)}×`];
+  if (step && openBlockers(step).length) return ['blocked', 'Blocked'];
   if (r.status === 'working') return stale ? ['idle', `Quiet · ${ago(r.updatedAt)}`] : ['working', 'Working'];
   // The agent finished its turn: nothing is running until the next message.
   if (r.status === 'waiting') return ['idle', `Idle · ${ago(r.updatedAt)}`];
@@ -497,6 +517,7 @@ function renderOverview() {
   const nErr = rows ? rows.filter((r) => r.status === 'failed').length : goals.reduce((a, g) => a + (g.stats?.errors ?? 0), 0);
   const nUn = rows ? rows.filter(isUnresolved).length : goals.reduce((a, g) => a + unresolvedOf(g), 0);
   const qa = goals.length - work.length;
+  const rep = goals.map(repeatedIn).reduce((a, r) => a + r.steps.length, 0);
   const first = goals[0]?.startedAt;
   const stat = (n, label, cls = '') => `<div class="stat ${cls}"><b>${n}</b><span>${label}</span></div>`;
   const span = first ? `<div class="stat span">${esc(clock(first))} → ${S.run.status === 'working' && !isStale() ? 'now' : esc(clock(S.run.updatedAt))} · ${esc(dur(first, isStale() || S.run.status !== 'working' ? S.run.updatedAt : undefined))}</div>` : '';
@@ -507,7 +528,7 @@ function renderOverview() {
       ${qa ? stat(qa, qa === 1 ? 'question' : 'questions') : ''}
       ${steps ? stat(`${done}/${steps}`, 'steps done') : ''}
       ${stat(nAct, nAct === 1 ? 'action' : 'actions')}
-      ${nErr ? `<div class="stat${nUn ? ' bad' : ' calm'}" title="Failed: nothing has succeeded after them in their step yet. Recovered: something worked afterwards."><b>${nUn}</b><span>failed</span><small>${nErr - nUn} of ${nErr} failures recovered</small></div>` : stat(0, 'errors')}
+      ${nErr ? `<div class="stat${nUn ? ' bad' : ' calm'}" title="Failed: nothing has succeeded after them in their step yet. Recovered: something worked afterwards.${rep ? ` Failed repeatedly: ${S.stuck} or more failures in one step.` : ''}"><b>${nUn}</b><span>failed</span><small>${nErr - nUn} of ${nErr} failures recovered${rep ? ` · <span class="rep">${repeatIcon()}${plural(rep, 'step')} failed repeatedly</span>` : ''}</small></div>` : stat(0, 'errors')}
       ${tokStat()}
       ${span}
     </div>
@@ -1096,8 +1117,10 @@ function branchHtml(n) {
     if (n.stats?.errors) state += ` · ${plural(n.stats.errors, 'error')}`;
   }
   const title = n.origin === 'subagent' ? n.title.replace(/^Subagent:\s*/, '') : n.title;
+  // A subagent (or fix) that failed again and again says so, as its step does.
+  const rep = n.type === 'subtask' && isRepeated(n) ? `<span class="flag rep${n.status === 'active' ? '' : ' past'}" title="${esc(repeatSay(n))}">${repeatIcon()}${failsOf(n)}</span>` : '';
   const row = `<div class="branch ${n.type} ${n.origin ?? ''} s-${n.status}${sel}" data-select="${n.id}" data-node="${n.id}">
-    <span class="bk">${tag}</span><span class="bt" title="${esc(n.title)}">${hl(title)}</span><span class="bs">${esc(clip(state, 70))}</span></div>`;
+    <span class="bk">${tag}</span><span class="bt" title="${esc(n.title)}">${hl(title)}</span>${rep}<span class="bs">${esc(clip(state, 70))}</span></div>`;
   if (n.type !== 'subtask') return row;
   const inner = kids(n).filter((c) => c.type === 'subtask' || c.type === 'blocker' || c.type === 'note');
   const now = nowLine(n);
@@ -1138,10 +1161,12 @@ function stepHtml(s) {
   const subs = descendants(s, (c) => c.type === 'subtask');
   const nSa = subs.filter((c) => c.origin === 'subagent').length;
   const nSub = subs.length - nSa;
+  const rep = isRepeated(s);
   const flags = [
+    rep ? `<span class="flag rep${hasOpenIssue(s) ? '' : ' past'}" title="${esc(repeatSay(s))}">${repeatIcon()}${plural(failsOf(s), 'failed attempt')}</span>` : '',
     blockers.length
       ? `<span class="flag bad">Blocked</span>`
-      : unresolvedOf(s)
+      : unresolvedOf(s) && !rep
         ? `<span class="flag bad" title="${plural(unresolvedOf(s), 'failed action')} nothing has succeeded after yet">${unresolvedOf(s)} ✕</span>`
         : '',
     !blockers.length && (s.stats?.recovered ?? 0)
@@ -1236,6 +1261,7 @@ function taskHtml(g, q) {
   const done = steps.filter((s) => s.status === 'done').length;
   const a = g.stats?.actions ?? 0;
   const e = g.stats?.errors ?? 0;
+  const rep = repeatedIn(g);
   const meta = qa
     ? `<span>${esc(ago(g.startedAt))}</span>`
     : [
@@ -1243,6 +1269,7 @@ function taskHtml(g, q) {
         a ? `<span>${plural(a, 'action')}</span>` : '',
         unresolvedOf(g) ? `<span class="bad">${unresolvedOf(g)} failed</span>` : '',
         e - unresolvedOf(g) ? `<span title="Failures along the way that something worked after">${e - unresolvedOf(g)} recovered</span>` : '',
+        rep.steps.length ? `<span class="rep" title="${esc(`Steps that failed ${S.stuck} times or more: ${rep.steps.map((s) => `${s.title} (${failsOf(s)})`).join(', ')}`)}">${repeatIcon()}${esc(repeatedText(rep))}</span>` : '',
         g.startedAt ? `<span>${esc(dur(g.startedAt, liveEnd(g)))}</span>` : '',
         `<span>${esc(ago(g.startedAt))}</span>`,
       ].join('');
@@ -1426,13 +1453,16 @@ function chainItems(g, q) {
     const st = stepState(s);
     const a = s.stats?.actions ?? 0;
     const rec = st !== 'bad' && hasRecovered(s);
+    const rep = isRepeated(s);
     const dim = (q || S.pf.mode !== 'all') && !stepMatches(s, q) ? ' dim' : '';
     const tip = [
       `${i + 1}. ${s.title}`,
       [a ? plural(a, 'action') : 'no actions yet', kind !== 'todo' ? `mostly ${KIND_LABEL[kind]}` : '', s.startedAt ? dur(s.startedAt, liveEnd(s)) : ''].filter(Boolean).join(' · '),
       st === 'bad' ? 'Failed: nothing has worked after it yet' : rec ? 'Failed along the way, then recovered' : s.untracked ? "Done with the others: its work wasn't told apart" : '',
+      rep ? repeatSay(s) : '',
     ].filter(Boolean).join('\n');
-    const badge = (st === 'bad' ? '<span class="fn-b bad">!</span>' : rec ? '<span class="fn-b rec"></span>' : '') + (a > 1 ? `<span class="fn-n">${a > 99 ? '99+' : a}</span>` : '');
+    const mark = rep ? `<span class="fn-x${st === 'bad' ? '' : ' past'}">${repeatIcon()}${failsOf(s)}</span>` : st === 'bad' ? '<span class="fn-b bad">!</span>' : rec ? '<span class="fn-b rec"></span>' : '';
+    const badge = mark + (a > 1 ? `<span class="fn-n">${a > 99 ? '99+' : a}</span>` : '');
     const say = { tag: `Step ${i + 1} of ${steps.length}`, st, text: s.title };
     items.push({ ...flowNode({ key: `s:${s.id}`, id: s.id, kind, st, label: s.title, tip, badge, extra: (s.untracked ? ' untr' : '') + dim }), i, say });
     const cap = capsuleItem(s, dim);
@@ -1449,6 +1479,7 @@ function chainItems(g, q) {
  */
 const GLANCE_GLYPH = {
   trouble: 'M12 6.5v7 M12 17.5v.01',
+  repeat: REPEAT_PATH,
   quiet: 'M7.5 12h.01 M12 12h.01 M16.5 12h.01',
   done: GLYPH.check,
   pause: GLYPH.pause,
@@ -1465,6 +1496,8 @@ function glanceState() {
   if (r.status === 'working') {
     if (isStale()) return { st: 'off', path: GLANCE_GLYPH.quiet, tip: `Quiet: nothing new since ${clock(r.updatedAt)}`, since: r.updatedAt, ago: true };
     const step = N(r.currentStep);
+    if (step && hasOpenIssue(step) && isRepeated(step))
+      return { st: 'stuck', path: GLANCE_GLYPH.repeat, tip: `Failing repeatedly: ${plural(failsOf(step), 'failure')} in this step, and nothing has fixed the latest yet`, since: turnStart(g) };
     if (step && hasOpenIssue(step)) return { st: 'bad', path: GLANCE_GLYPH.trouble, tip: 'Working, with failures nothing has fixed yet in this step', since: turnStart(g) };
     const unit = N(r.currentUnit) ?? step;
     const acts = unit ? descendants(unit, isAct) : [];
@@ -1630,7 +1663,7 @@ const gxMark = (st) => `<span class="gx-mk m-${st}" aria-hidden="true">${GX_MARK
 /** The task in the spotlight's state, for its line: the live one follows the orb. */
 function glanceTaskSt(g, s) {
   if (s?.st === 'you') return 'ask';
-  if (s?.st === 'bad' || g.status === 'failed') return 'bad';
+  if (s?.st === 'bad' || s?.st === 'stuck' || g.status === 'failed') return 'bad';
   if (g.status === 'active') return s?.st === 'work' ? 'live' : 'idle';
   if (g.status === 'waiting') return 'wait';
   if (g.asked) return 'ask';
@@ -1759,8 +1792,10 @@ function glanceRow(el, g, open, unfold) {
   const qa = isQA(g);
   const head = flowGoalHead(g, qa);
   const un = unresolvedOf(g);
-  const tip = [g.title, [qa ? 'Question' : plural(kids(g).filter((c) => c.type === 'step').length, 'step'), un ? `${un} failed` : '', ago(g.startedAt)].filter(Boolean).join(' · ')].join('\n');
-  const node = `<button type="button" class="gw-n" data-gspot="${g.id}" title="${esc(tip + heatTip(g.id))}" aria-label="${esc(g.title)}"><span class="fg-n st-${head.st}"${heatStyle(g.id)}>${head.st === 'qa' ? glyphSvg('ask') : head.st === 'done' ? glyphSvg('check') : head.st === 'wait' ? glyphSvg('pause') : ''}${un ? '<span class="fn-b bad">!</span>' : ''}</span></button>`;
+  const rep = repeatedIn(g);
+  const tip = [g.title, [qa ? 'Question' : plural(kids(g).filter((c) => c.type === 'step').length, 'step'), un ? `${un} failed` : '', ago(g.startedAt)].filter(Boolean).join(' · '), rep.steps.length ? `Failed repeatedly: ${repeatedText(rep)}` : ''].filter(Boolean).join('\n');
+  const mark = rep.steps.length ? `<span class="fn-x${un ? '' : ' past'}">${repeatIcon()}${rep.fails}</span>` : un ? '<span class="fn-b bad">!</span>' : '';
+  const node = `<button type="button" class="gw-n" data-gspot="${g.id}" title="${esc(tip + heatTip(g.id))}" aria-label="${esc(g.title)}"><span class="fg-n st-${head.st}"${heatStyle(g.id)}>${head.st === 'qa' ? glyphSvg('ask') : head.st === 'done' ? glyphSvg('check') : head.st === 'wait' ? glyphSvg('pause') : ''}${mark}</span></button>`;
   // The task's own heat, behind its row of steps (each step glows on its own on top).
   const halo = el.querySelector('.gx-halo');
   const hv = heatVars(g.id);
@@ -2120,18 +2155,20 @@ function flowGoalHead(g, qa) {
   const st = qa ? 'qa' : live ? 'live' : g.status === 'active' ? 'idle' : g.status === 'waiting' ? 'wait' : 'done';
   const glyph = qa ? glyphSvg('ask') : st === 'done' ? glyphSvg('check') : st === 'wait' ? glyphSvg('pause') : '';
   const un = unresolvedOf(g);
+  const rep = repeatedIn(g);
   const meta = qa
     ? `<span class="fg-ans">${esc(clip(g.outcome ?? '', 200))}</span>`
     : [
         steps.length ? `<span>${done}/${steps.length} steps</span>` : g.stats?.actions ? `<span>${plural(g.stats.actions, 'action')}</span>` : '',
         un ? `<span class="bad">${un} failed</span>` : '',
+        rep.steps.length ? `<span class="rep" title="${esc(`Steps that failed ${S.stuck} times or more: ${rep.steps.map((s) => `${s.title} (${failsOf(s)})`).join(', ')}`)}">${repeatIcon()}${esc(repeatedText(rep))}</span>` : '',
         g.startedAt ? `<span>${esc(dur(g.startedAt, liveEnd(g)))}</span>` : '',
         st === 'wait' ? '<span>interrupted</span>' : '',
         `<span>${esc(ago(g.startedAt))}</span>`,
       ].filter(Boolean).join('<i>·</i>');
   return {
     st,
-    html: `<span class="fg-n st-${st}"${heatStyle(g.id)}${S.heat ? ` title="${esc(heatTip(g.id).trim())}"` : ''}>${glyph}${un ? '<span class="fn-b bad">!</span>' : ''}</span>
+    html: `<span class="fg-n st-${st}"${heatStyle(g.id)}${S.heat ? ` title="${esc(heatTip(g.id).trim())}"` : ''}>${glyph}${rep.steps.length ? `<span class="fn-x${un ? '' : ' past'}">${repeatIcon()}${rep.fails}</span>` : un ? '<span class="fn-b bad">!</span>' : ''}</span>
       <span class="fg-t"><span class="fg-title">${hl(g.title)}</span><span class="fg-meta">${meta}</span></span>
       ${qa ? '' : CHEV}`,
   };
@@ -3110,6 +3147,17 @@ function panelAnim(el, open) {
   };
 }
 
+/** The side panel's line on repeated failures: a step's (or subagent's), or a task's steps'. */
+function repLine(n) {
+  if (n.type === 'goal') {
+    const r = repeatedIn(n);
+    if (!r.steps.length) return '';
+    return `<div class="d-rep">${repeatIcon()}<span>${esc(repeatedText(r))} that failed repeatedly: ${r.steps.map((s) => `${esc(clip(s.title, 60))} (${failsOf(s)})`).join(', ')}</span></div>`;
+  }
+  if ((n.type !== 'step' && n.type !== 'subtask') || !isRepeated(n)) return '';
+  return `<div class="d-rep">${repeatIcon()}<span>${esc(repeatSay(n))}</span></div>`;
+}
+
 function renderDetail() {
   const el = $('#detail');
   const n = N(S.selected);
@@ -3136,6 +3184,7 @@ function renderDetail() {
       <h2>${esc(n.title)}</h2>
       ${n.type === 'goal' && n.intent ? `<div class="d-meta"><span>Intent · ${esc(n.intent)}</span></div>` : ''}
       <div class="d-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}</div>
+      ${repLine(n)}
       ${crumbHtml(n)}
     </div>
     ${ctx ? secHtml('ctx', 'Working with', ctx) : ''}
@@ -3580,10 +3629,10 @@ const CLIENT = (() => {
 
 const T = { tabs: [], active: null, seq: 0, es: null, esIds: '' };
 /** A tab not on screen that turns one of these wants you: it flashes, then glows until you open it. */
-const TAB_ATTN = new Set(['you', 'bad', 'done']);
+const TAB_ATTN = new Set(['you', 'bad', 'stuck', 'done']);
 /** How long it flashes (the CSS animation: 4 × 0.8s). */
 const TAB_FLASH_MS = 3200;
-const TAB_SAY = { work: 'Working', you: 'Your turn: it asked you', bad: 'Working, with failures', done: 'Finished', rest: 'Finished a while ago', quiet: 'Quiet', paused: 'Interrupted' };
+const TAB_SAY = { work: 'Working', you: 'Your turn: it asked you', bad: 'Working, with failures', stuck: 'Failing repeatedly', done: 'Finished', rest: 'Finished a while ago', quiet: 'Quiet', paused: 'Interrupted' };
 // What a tab keeps of where you were.
 const TAB_KEEP = ['selected', 'follow', 'expandAll', 'layout', 'pf', 'af', 'ff', 'zoom', 'focus', 'flowPick', 'gSpot', 'gFocus', 'gOpened', 'gPrevSel', 'gAutoSel'];
 const TAB_SETS = ['openGoals', 'closedGoals', 'openSteps', 'closedSteps', 'allActs', 'openActs', 'closedActs'];
@@ -3746,16 +3795,24 @@ function tabsChanged() {
   saveTabs();
   renderTabs();
   const ids = T.tabs.map((t) => t.runId).join(',');
-  if (T.es && T.esIds === ids) return;
+  // The threshold is part of what the server is asked: a new one means a new stream.
+  const key = `${ids}|${S.stuck}`;
+  if (T.es && T.esIds === key) return;
   T.es?.close();
   T.es = null;
-  T.esIds = ids;
+  T.esIds = key;
+  // After a change of the threshold (T.quiet), the first news is states that changed without
+  // anything happening: no sound or flash for those.
+  let quiet = !!T.quiet;
+  T.quiet = false;
   if (!ids) return;
-  const es = new EventSource(`/api/tabs/stream?client=${encodeURIComponent(CLIENT)}&runs=${ids}`);
+  const es = new EventSource(`/api/tabs/stream?client=${encodeURIComponent(CLIENT)}&runs=${ids}&stuck=${S.stuck}`);
   T.es = es;
   es.addEventListener('tabs', (e) => {
     const { runs } = JSON.parse(e.data);
     const turned = [];
+    const hush = quiet;
+    quiet = false;
     for (const [id, sum] of Object.entries(runs)) {
       const tab = tabOf(id);
       if (!tab) continue;
@@ -3765,9 +3822,21 @@ function tabsChanged() {
       }
       const before = tab.sum?.state;
       tab.sum = sum;
-      if (before && before !== sum.state && TAB_ATTN.has(sum.state)) turned.push([tab, sum.state]);
+      // Failing repeatedly rings when its step reaches the threshold, and again at each as many
+      // more failures ("still failing"); the failures in between ring as failures.
+      let kind = sum.state;
+      let again = false;
+      if (sum.state === 'stuck') {
+        const band = Math.floor((sum.fails ?? 0) / S.stuck);
+        const was = tab.band?.step === sum.step ? tab.band.n : 0;
+        tab.band = { step: sum.step, n: Math.max(band, was) };
+        again = band > was;
+        if (!again) kind = 'bad';
+      }
+      const turnedNow = !!before && !hush && ((before !== sum.state && TAB_ATTN.has(sum.state)) || again);
+      if (turnedNow) turned.push([tab, kind]);
       if (sum.title) tab.title = sum.title;
-      if (before && before !== sum.state && TAB_ATTN.has(sum.state) && (tab.uid !== T.active || document.hidden)) {
+      if (turnedNow && (tab.uid !== T.active || document.hidden)) {
         tab.attn = true;
         tab.flashAt = Date.now();
         setTimeout(renderTabs, TAB_FLASH_MS + 50);
@@ -4081,13 +4150,14 @@ document.addEventListener('change', (e) => {
  * Browsers only play sound once you've interacted with the page: turning sounds on, or a Test
  * button, counts. After a reload they wait for your first click or key, and the bell says so.
  */
-const SND_KINDS = ['done', 'you', 'bad'];
+const SND_KINDS = ['done', 'you', 'bad', 'stuck'];
 const SND_LABEL = {
   done: ['Finished', 'The agent finished its turn.'],
   you: ['Asked you', 'It asked you something, and waits for your answer.'],
-  bad: ['In trouble', 'Failures in the current step that nothing has fixed yet.'],
+  bad: ['Failed', 'Something failed in the current step, and nothing has worked since.'],
+  stuck: ['Failing repeatedly', 'The current step has failed as many times as set below, and again at each as many more.'],
 };
-const SND_DEFAULT = { done: 'chime', you: 'question', bad: 'low' };
+const SND_DEFAULT = { done: 'chime', you: 'question', bad: 'low', stuck: 'alarm' };
 S.snd = (() => {
   const d = { on: false, tones: { ...SND_DEFAULT }, away: true, vol: 0.6 };
   try {
@@ -4227,7 +4297,7 @@ function soundFor(changes) {
   const s = S.snd;
   if (!s.on) return;
   const wanted = changes.filter(([tab, st]) => s.tones[st] !== 'none' && !(s.away && !document.hidden && tab.uid === T.active)).map(([, st]) => st);
-  const kind = ['bad', 'you', 'done'].find((k) => wanted.includes(k));
+  const kind = ['stuck', 'bad', 'you', 'done'].find((k) => wanted.includes(k));
   if (!kind || Date.now() - sndLast < 2000) return;
   sndLast = Date.now();
   playSound(s.tones[kind]);
@@ -4271,7 +4341,8 @@ function renderSound() {
     <div class="wk-st st-${st}"><i></i>${esc(text)}</div>`
         : ''
     }
-    <p class="wk-note">For the sessions in all your tabs.</p>`,
+    <label class="sn-stuck">Failing repeatedly from <select data-snd="stuck" aria-label="Failures in a step that make it fail repeatedly">${Array.from({ length: 9 }, (_, i) => i + 2).map((v) => `<option value="${v}"${v === S.stuck ? ' selected' : ''}>${v}</option>`).join('')}</select> failures in a step</label>
+    <p class="wk-note">For the sessions in all your tabs. The number of failures also marks those steps in every view, and turns a tab and the Glance orb red.</p>`,
   );
 }
 
@@ -4293,6 +4364,20 @@ document.addEventListener('change', (e) => {
     // Picking a sound plays it.
     s.tones[t.dataset.kind] = t.value;
     playSound(t.value);
+  }
+  else if (t.dataset.snd === 'stuck') {
+    S.stuck = Number(t.value);
+    try {
+      localStorage.setItem('lucidly.stuckAfter', String(S.stuck));
+    } catch {
+      // Storage blocked: the choice lasts until the page closes.
+    }
+    // The tabs are told again with the new number: no sound or flash for what that changes, and
+    // "again at each as many more" counts from the new number.
+    T.quiet = true;
+    for (const tab of T.tabs) delete tab.band;
+    tabsChanged();
+    render();
   }
   else if (t.dataset.snd === 'away') s.away = t.checked;
   else if (t.dataset.snd === 'vol') {

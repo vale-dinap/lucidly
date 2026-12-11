@@ -1027,10 +1027,10 @@ export class Engine {
       if (ev.rejected) {
         this.blocker(c.unit, `Rejected: ${c.label}`, ev.ts, ev.output ?? 'The action was rejected.');
       } else if (uc.failStreak >= 2 && !uc.openBlocker) {
-        this.blocker(c.unit, node.issue, ev.ts, ev.output ?? '', `${uc.failStreak} failed attempts`);
+        this.blocker(c.unit, node.issue, ev.ts, ev.output ?? '', `${uc.failStreak} failed in a row`);
       } else if (uc.openBlocker) {
         const b = this.touch(uc.openBlocker);
-        if (b) b.detail = `${uc.failStreak} failed attempts`;
+        if (b) b.detail = `${uc.failStreak} failed in a row`;
       }
     } else {
       uc.failStreak = 0;

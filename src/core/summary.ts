@@ -6,10 +6,18 @@ import type { RunInfo, ViewNode } from './model.ts';
 
 /**
  * work: the agent is working · you: it asked you something · bad: working, with failures nothing
- * has fixed yet · done: it finished recently · rest: it finished a while ago · quiet: it's said to
- * be working, but nothing has come for a while · paused: interrupted.
+ * has fixed yet · stuck: bad, in a step that has failed again and again (see STUCK_AFTER) ·
+ * done: it finished recently · rest: it finished a while ago · quiet: it's said to be working,
+ * but nothing has come for a while · paused: interrupted.
  */
-export type RunState = 'work' | 'you' | 'bad' | 'done' | 'rest' | 'quiet' | 'paused';
+export type RunState = 'work' | 'you' | 'bad' | 'stuck' | 'done' | 'rest' | 'quiet' | 'paused';
+
+/**
+ * A step fails repeatedly from this many failures (its fix subtasks and subagents included),
+ * unless the page chose otherwise within STUCK_RANGE.
+ */
+export const STUCK_AFTER = 4;
+export const STUCK_RANGE: readonly [number, number] = [2, 10];
 
 export interface RunSummary {
   state: RunState;
@@ -17,6 +25,9 @@ export interface RunSummary {
   question?: string;
   /** Subagents still at work (a background one can outlive the agent's turn). */
   agents: number;
+  /** When bad or stuck: the current step, and how many times it has failed so far. */
+  step?: string;
+  fails?: number;
   updatedAt?: string;
 }
 
@@ -27,7 +38,7 @@ const RECENT_MS = 30 * 60 * 1000;
 
 type Nodes = ReadonlyMap<string, ViewNode> | Record<string, ViewNode>;
 
-export function runSummary(run: RunInfo, nodes: Nodes, now = Date.now()): RunSummary {
+export function runSummary(run: RunInfo, nodes: Nodes, now = Date.now(), stuckAfter = STUCK_AFTER): RunSummary {
   const get = (id: string | undefined): ViewNode | undefined =>
     id === undefined ? undefined : nodes instanceof Map ? nodes.get(id) : (nodes as Record<string, ViewNode>)[id];
   const kids = (n: ViewNode | undefined): ViewNode[] => (n?.children ?? []).map(get).filter((c): c is ViewNode => !!c);
@@ -52,7 +63,9 @@ export function runSummary(run: RunInfo, nodes: Nodes, now = Date.now()): RunSum
   if (run.status === 'working') {
     if (stale) return out('quiet');
     const step = get(run.currentStep);
-    return out(step && openIssue(step) ? 'bad' : 'work');
+    if (!step || !openIssue(step)) return out('work');
+    const fails = step.stats?.errors ?? 0;
+    return { ...out(fails >= stuckAfter ? 'stuck' : 'bad'), step: step.id, fails };
   }
   if (g?.status === 'waiting') return out('paused');
   const ask = g ? below(g, (c) => c.type === 'activity' && c.kind === 'ask' && c.status === 'active')[0] : undefined;
@@ -62,4 +75,4 @@ export function runSummary(run: RunInfo, nodes: Nodes, now = Date.now()): RunSum
 }
 
 /** The states that want you: a tab you're not looking at flashes when it turns one of these. */
-export const ATTENTION: ReadonlySet<RunState> = new Set(['you', 'bad', 'done']);
+export const ATTENTION: ReadonlySet<RunState> = new Set(['you', 'bad', 'stuck', 'done']);
