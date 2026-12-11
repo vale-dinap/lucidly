@@ -4,6 +4,8 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
 ### Added
 
 - **Cost estimates** at the Claude API's list prices, for the whole run and each model, effort level, task, step, subagent and action. Cache writes are priced by lifetime (5 minutes or an hour), Claude Haiku 5.5 by prompt length, and fast mode and US-only inference at their own rates. Each response's cost is split among what it paid for (tool calls and results, the agent's words, thinking, your messages, context overhead, cache rebuilt after a lost cache), and failed actions add up to a failure cost per step and task. Shown by default wherever there are tokens: the token meter and its popover (with a cost column per model and where the money went), the overview, the tasks in Detailed, the side panel, and subagents (their row and their timeline). `lucidly outline` shows it too.
@@ -96,6 +98,7 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 First public release.
 
+[0.6.0]: https://github.com/vale-dinap/lucidly/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/vale-dinap/lucidly/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/vale-dinap/lucidly/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/vale-dinap/lucidly/compare/v0.3.0...v0.4.0
