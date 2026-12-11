@@ -177,6 +177,8 @@ Sizes are estimated at 2.5 characters per token, and an image at 1,600 tokens. T
 
 Each action's share (its call and its result) is its direct cost (`node.usd`). A failed action's direct cost counts as failure cost (`usage.failUsd` on its step, task and subagent, `spend.failed` for the run), whether or not something worked afterwards. The run's `spend` also has the totals by kind of token, by effort level, by category (tool kinds, `words`, `thinking`, `prompt`, `plan`, `base`, `rebuilt`) and for subagents.
 
+The page reads all of it from the snapshot, with no extra request: the Usage view (`#view=usage`) groups the categories into five parts in a fixed order, each with its own colour (tool kinds, `thinking`, `words`/`prompt`/`plan`, `base`, `rebuilt`; a tool kind the page doesn't know yet counts as a tool), drawn as one segmented bar with ranked bars for the chosen part. Its lists rank `usage.usd`, `usage.failUsd` and `node.usd`. Heat by cost (`lucidly.heatBy` in local storage) ranks `usage.usd` the way heat by tokens ranks tokens.
+
 ### Background subagents
 
 An Agent call with `run_in_background` returns at once ("Async agent launched", `toolUseResult.isAsync`). The adapter emits that result as `tool.end` with `background: true`, which the engine records as output while the action stays **running**. Completion arrives later as a `<task-notification>` naming the call's `<tool-use-id>` and a `<status>`. It comes in a `queue-operation` record, or as a user message on other versions. The adapter turns it into the real `tool.end`, so the subagent ends at the right time with the right status. Repeated notifications from a resumed agent only add output.

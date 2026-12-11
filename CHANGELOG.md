@@ -6,11 +6,10 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- **Cost estimates** at the Claude API's list prices, for the whole run and each model, effort level, task, step, subagent and action. Cache writes are priced by lifetime (5 minutes or an hour), Claude Haiku 5.5 by prompt length, and fast mode and US-only inference at their own rates. Each response's cost is split among what it paid for (tool calls and results, the agent's words, thinking, your messages, context overhead, cache rebuilt after a lost cache), and failed actions add up to a failure cost per step and task. `lucidly outline` shows it; the views come next.
+- **Cost estimates** at the Claude API's list prices, for the whole run and each model, effort level, task, step, subagent and action. Cache writes are priced by lifetime (5 minutes or an hour), Claude Haiku 5.5 by prompt length, and fast mode and US-only inference at their own rates. Each response's cost is split among what it paid for (tool calls and results, the agent's words, thinking, your messages, context overhead, cache rebuilt after a lost cache), and failed actions add up to a failure cost per step and task. Shown by default wherever there are tokens: the token meter and its popover (with a cost column per model and where the money went), the overview, the tasks in Detailed, the side panel, and subagents (their row and their timeline). `lucidly outline` shows it too.
+- **The Usage view** (`U`, or *Open the Usage view* in the token popover): the estimated cost, tokens, failed actions and subagents at the top; where the money went as one bar of five parts (tools, thinking, words and messages, context overhead, cache rebuilt), each opening into its details; then by model, by effort level, by kind of token, main agent and subagents, the costliest tasks, the failed attempts that cost most, and the costliest actions. Every task, step, subagent and action in it opens in the side panel.
+- **Heat by cost:** point at the flame button to choose what heat measures: *Tokens*, *Estimated cost* or *Off*.
 - `--prices <file>`: your own model prices for the estimates.
-
-### Added
-
 - **Failing repeatedly:** a step that has failed 4 times or more (its fix subtasks and subagents included) is marked in every view: a red badge with a loop and the count in Glance and Simple, a *failed attempts* label in Detailed, a line in the side panel, and a count on its task and in the overview. Each step counts on its own, so long tasks don't add up their failures.
 - **A second, louder alert:** while the current step is failing repeatedly, the status pill, the tab and the Glance orb say so (the orb pulses like an alarm), and *Failing repeatedly* has its own sound (an Alarm by default). It rings when the step reaches the number, then again at each as many more; the failures in between ring as *Failed*.
 - **Choose the number:** *Failing repeatedly from N failures in a step*, from 2 to 10, in the Sounds popover.
@@ -18,6 +17,7 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 ### Changed
 
 - The *In trouble* sound is now called *Failed*, and a blocker says how many attempts failed *in a row*, to tell it from a step's count.
+- The side panel's line under the title (started, took, actions, model, tokens and now the cost) is a little brighter.
 
 ## [0.5.1] - 2026-11-30
 

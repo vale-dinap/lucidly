@@ -60,6 +60,7 @@
             <button type="button" data-view="detailed" title="Every step, with its details (V)">Detailed</button>
             <button type="button" data-view="files" title="Every file the agent changed, with its edits (V)">Files</button>
             <button type="button" data-view="actions" title="Every action in order, for debugging (V)">Actions</button>
+            <button type="button" data-view="usage" title="Where the tokens and the money went (U)">Usage</button>
           </nav>
           <div class="chips" id="pathModes"></div>
           <label class="switch"><input type="checkbox" id="hideChat" /><span></span>Hide Q&amp;A</label>
@@ -69,7 +70,15 @@
             <input type="search" id="pathSearch" placeholder="Search steps, files, commands" autocomplete="off" />
           </div>
           <div class="zoomer" id="flowZoom" role="group" aria-label="Zoom" hidden><input type="range" id="flowZoomRange" min="0" max="6" step="1" value="3" aria-label="Zoom" title="Zoom: 50% to 200% (Ctrl+scroll, - and =)" /><button type="button" data-fz="0" class="zv">100%</button></div>
-          <button class="ibtn heat-btn" id="heatBtn" aria-pressed="false" aria-label="Token heat" title="Token heat (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.5 3.2 4.5 5.2 4.5 10a4.5 4.5 0 0 1-9 0c0-2 .9-3.4 2-4.5.2 1.6 1 2.6 2 3 .3-3.3-.8-5.8.5-8.5z" /></svg></button>
+          <div class="heat-wrap" id="heatWrap">
+            <button class="ibtn heat-btn" id="heatBtn" aria-pressed="false" aria-label="Heat" title="Heat (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c.5 3.2 4.5 5.2 4.5 10a4.5 4.5 0 0 1-9 0c0-2 .9-3.4 2-4.5.2 1.6 1 2.6 2 3 .3-3.3-.8-5.8.5-8.5z" /></svg></button>
+            <div class="heat-menu" role="menu" aria-label="Heat by">
+              <span class="hm-h">Heat by</span>
+              <button type="button" role="menuitemradio" data-heat="tok">Tokens</button>
+              <button type="button" role="menuitemradio" data-heat="usd">Estimated cost</button>
+              <button type="button" role="menuitemradio" data-heat="off">Off</button>
+            </div>
+          </div>
           <button class="tbtn" id="expandAll" title="Expand all (E)">Expand all</button>
         </div>
 
@@ -80,6 +89,7 @@
             <button type="button" data-view="detailed" title="Every step, with its details (V)">Detailed</button>
             <button type="button" data-view="files" title="Every file the agent changed, with its edits (V)">Files</button>
             <button type="button" data-view="actions" class="on" title="Every action in order, for debugging (V)">Actions</button>
+            <button type="button" data-view="usage" title="Where the tokens and the money went (U)">Usage</button>
           </nav>
           <div class="chips" id="kindFilters"></div>
           <div class="grow"></div>
@@ -92,8 +102,20 @@
           <button class="tbtn" id="copyCommands" title="Copy the listed shell commands">Copy commands</button>
         </div>
 
+        <div class="toolbar" id="tbUsage" hidden>
+          <nav class="seg vseg" aria-label="View">
+            <button type="button" data-view="glance" title="The run at a glance: is it going fine, does it need you? (V)">Glance</button>
+            <button type="button" data-view="simple" title="Tasks and their steps as nodes: the essentials (V)">Simple</button>
+            <button type="button" data-view="detailed" title="Every step, with its details (V)">Detailed</button>
+            <button type="button" data-view="files" title="Every file the agent changed, with its edits (V)">Files</button>
+            <button type="button" data-view="actions" title="Every action in order, for debugging (V)">Actions</button>
+            <button type="button" data-view="usage" class="on" title="Where the tokens and the money went (U)">Usage</button>
+          </nav>
+        </div>
+
         <div id="pathView"></div>
         <div id="actionsView" hidden></div>
+        <div id="usageView" hidden></div>
 
         <div class="empty" id="empty">
           <img src="favicon.svg" alt="" width="44" height="44" />

@@ -38,8 +38,12 @@ const S = {
   layout: ['simple', 'detailed', 'files'].includes(localStorage.getItem('lucidly.layout')) ? localStorage.getItem('lucidly.layout') : 'glance',
   // Keep the overview (stats and timeline) on screen while scrolling.
   pinOv: localStorage.getItem('lucidly.pinOverview') !== '0', // pinned unless you unpinned it
-  // Token heat: a green-to-red glow around tasks and steps by how many tokens they used.
+  // Heat: a green-to-red glow around tasks and steps by the tokens they used, or their cost.
   heat: localStorage.getItem('lucidly.heat') === '1',
+  // What heat measures: tokens ('tok'), or the estimated cost ('usd') when prices are known.
+  heatBy: localStorage.getItem('lucidly.heatBy') === 'usd' ? 'usd' : 'tok',
+  // The Usage view's group whose details are shown (null: the first).
+  uvGroup: null,
   // A step fails repeatedly from this many failures (its fix subtasks and subagents included): 2 to 10, 4 by default.
   stuck: ((v) => (Number.isInteger(v) && v >= 2 && v <= 10 ? v : 4))(Number(localStorage.getItem('lucidly.stuckAfter'))),
   // Colour theme: 'system' (follows the OS), 'light' or 'dark'.
@@ -133,6 +137,20 @@ function tok(n) {
 const freshIn = (u) => (u?.input ?? 0) + (u?.cacheWrite ?? 0);
 const modelsLabel = (n) => (n?.models ?? []).map(modelName).join(' · ');
 const usageLine = (u) => (u ? `${tok(freshIn(u))} in · ${tok(u.output)} out${u.cacheRead ? ` · ${tok(u.cacheRead)} cached` : ''}` : '');
+/** An estimated cost in dollars: "$0.42", "$12.30", "$1,268", "<$0.01". */
+function usd(x) {
+  if (!(x > 0)) return '$0';
+  if (x < 0.01) return '<$0.01';
+  if (x < 100) return `$${x.toFixed(2)}`;
+  return `$${Math.round(x).toLocaleString('en-US')}`;
+}
+/** The run has a cost: some of its responses' models have a known price. */
+const hasCost = () => (S.run?.usage?.usd ?? 0) > 0;
+const COST_TIP = 'Estimated at the Claude API list prices';
+/** A cost to show beside tokens, in a font that stands out. */
+const usdSpan = (x, tip = COST_TIP) => (x > 0 ? `<span class="usd" title="${esc(tip)}">${usd(x)}</span>` : '');
+/** A unit's cost, with what its failures cost, for tooltips. */
+const unitCostTip = (u) => `${COST_TIP}${u?.failUsd > 0 ? `; ${usd(u.failUsd)} of it on failed actions` : ''}`;
 
 /** Escapes text and highlights the path search term. */
 function hl(text) {
@@ -323,9 +341,13 @@ function mdList(items) {
   return root.lists.map(render).join('');
 }
 
-// ───────────────────────────── token heat
+// ───────────────────────────── heat (tokens or cost)
 /** Tokens a unit used, the way the meter counts them: fresh input, cache writes and output. */
 const unitTokens = (n) => (n?.usage ? n.usage.input + n.usage.cacheWrite + n.usage.output : 0);
+/** Heat by cost: chosen, and the run has one. */
+const heatByCost = () => S.heatBy === 'usd' && hasCost();
+/** What heat measures for a task or step: its tokens, or its estimated cost. */
+const heatValue = (n) => (heatByCost() ? (n?.usage?.usd ?? 0) : unitTokens(n));
 
 /**
  * Each task and step's place on a green-to-red scale, relative to the others of its kind in this
@@ -337,7 +359,7 @@ function computeHeat() {
   if (!S.heat || !S.run) return heat;
   const goals = S.run.goals.map(N).filter(Boolean);
   const rank = (nodes) => {
-    const xs = nodes.map((n) => [n, unitTokens(n)]).filter(([, t]) => t > 0);
+    const xs = nodes.map((n) => [n, heatValue(n)]).filter(([, t]) => t > 0);
     if (!xs.length) return;
     const logs = xs.map(([, t]) => Math.log(t)).sort((a, b) => a - b);
     const lo = logs[Math.floor(logs.length * 0.05)];
@@ -367,7 +389,7 @@ function heatStyle(id) {
 const heatTip = (id) => {
   const h = S.heatMap?.get(id);
   const u = N(id)?.usage;
-  return h && u ? `\n${tok(h.t)} tokens (${tok(freshIn(u))} in · ${tok(u.output)} out)${u.cacheRead ? ` · ${tok(u.cacheRead)} cached` : ''}` : '';
+  return h && u ? `\n${tok(unitTokens(N(id)))} tokens (${tok(freshIn(u))} in · ${tok(u.output)} out)${u.cacheRead ? ` · ${tok(u.cacheRead)} cached` : ''}${u.usd > 0 ? ` · ${usd(u.usd)} estimated` : ''}` : '';
 };
 
 // ───────────────────────────── derived info
@@ -412,7 +434,8 @@ function repeatedIn(g) {
 const REPEAT_PATH = 'M17 2l4 4-4 4 M3 11v-1a4 4 0 0 1 4-4h14 M7 22l-4-4 4-4 M21 13v1a4 4 0 0 1-4 4H3';
 const repeatIcon = () => `<svg class="rep-i" viewBox="0 0 24 24" aria-hidden="true"><path d="${REPEAT_PATH}"/></svg>`;
 /** A step's (or subagent's) repeated failures in words, for tooltips and the side panel. */
-const repeatSay = (n) => `Failed ${failsOf(n)} times${n.type === 'step' ? ' in this step' : ''}: failing repeatedly (from ${S.stuck}, set in Sounds)`;
+const repeatSay = (n) =>
+  `Failed ${failsOf(n)} times${n.type === 'step' ? ' in this step' : ''}: failing repeatedly (from ${S.stuck}, set in Sounds)${n.usage?.failUsd > 0 ? `. The failed actions cost ${usd(n.usage.failUsd)}` : ''}`;
 /** A task's repeated failures in a few words: "9 failed attempts in 2 steps". */
 const repeatedText = (r) => `${plural(r.fails, 'failed attempt')} in ${plural(r.steps.length, 'step')}`;
 const hasAgent = (s) => descendants(s, (c) => c.type === 'subtask' && c.origin === 'subagent').length > 0;
@@ -530,6 +553,7 @@ function renderOverview() {
       ${stat(nAct, nAct === 1 ? 'action' : 'actions')}
       ${nErr ? `<div class="stat${nUn ? ' bad' : ' calm'}" title="Failed: nothing has succeeded after them in their step yet. Recovered: something worked afterwards.${rep ? ` Failed repeatedly: ${S.stuck} or more failures in one step.` : ''}"><b>${nUn}</b><span>failed</span><small>${nErr - nUn} of ${nErr} failures recovered${rep ? ` · <span class="rep">${repeatIcon()}${plural(rep, 'step')} failed repeatedly</span>` : ''}</small></div>` : stat(0, 'errors')}
       ${tokStat()}
+      ${costStat()}
       ${span}
     </div>
     <button type="button" class="ibtn pin${S.pinOv ? ' on' : ''}" data-pin title="${S.pinOv ? 'Unpin the timeline: let it scroll away (P)' : 'Pin the timeline: keep it on screen while scrolling (P)'}" aria-pressed="${S.pinOv}">${SVG('M9 4h6l-1 5 3 3v2H7v-2l3-3z M12 14v6')}</button>
@@ -563,6 +587,14 @@ function tokStat() {
   if (!u) return '';
   const rate = liveRate(u);
   return `<button class="stat tokstat" data-tokens title="Token usage: fresh input + output (cache reads not counted). Click for the breakdown (T)"><b>${tok(freshIn(u) + u.output)}</b><span>tokens</span><small>${tok(freshIn(u))} in · ${tok(u.output)} out${rate ? ` · ${tok(rate)}/min` : ''}</small></button>`;
+}
+
+/** The estimated cost beside the tokens; a click opens the Usage view. */
+function costStat() {
+  const u = S.run?.usage;
+  if (!(u?.usd > 0)) return '';
+  const f = u.spend?.failed ?? 0;
+  return `<button class="stat tokstat" data-usage title="${esc(`${COST_TIP}, subagents included. Click for the Usage view (U)`)}"><b>${usd(u.usd)}</b><span>estimated</span><small>${f >= 0.01 ? `${usd(f)} on failed actions` : 'at API prices'}</small></button>`;
 }
 
 // Tell the user when the server runs older engine code than the page it serves.
@@ -814,6 +846,7 @@ function laneHtml() {
     `<span>${plural(n, 'action')}</span>`,
     ag.startedAt ? `<span>${esc(dur(ag.startedAt, ag.status === 'active' ? undefined : ag.endedAt ?? lastOf(acts)?.endedAt))}</span>` : '',
     ag.usage ? `<span>${esc(usageLine(ag.usage))}</span>` : '',
+    usdSpan(ag.usage?.usd, unitCostTip(ag.usage)),
     un ? `<span class="bad">${un} failed</span>` : '',
     rec ? `<span>${rec} recovered</span>` : '',
   ].filter(Boolean).join('<i>·</i>');
@@ -1114,6 +1147,7 @@ function branchHtml(n) {
     const a = n.stats?.actions ?? 0;
     state = n.status === 'active' ? 'running' : a ? plural(a, 'action') : '';
     if (n.origin === 'subagent' && n.models?.length) state = `${modelsLabel(n)}${state ? ' · ' + state : ''}`;
+    if (n.origin === 'subagent' && n.usage?.usd > 0) state += ` · ${usd(n.usage.usd)}`;
     if (n.stats?.errors) state += ` · ${plural(n.stats.errors, 'error')}`;
   }
   const title = n.origin === 'subagent' ? n.title.replace(/^Subagent:\s*/, '') : n.title;
@@ -1194,7 +1228,9 @@ Done together with the other steps: the agent's work on it wasn't told apart.` :
 /** Models and tokens of a unit, shown when it is expanded. */
 function unitInfo(n) {
   if (!n.usage) return '';
-  return `<div class="uinfo">${(n.models ?? []).map((m) => `<span class="model">${esc(modelName(m))}</span>`).join('')}<span title="${esc(usageTitle(n.usage))}">${esc(usageLine(n.usage))}</span></div>`;
+  const u = n.usage;
+  const cost = u.usd > 0 ? ` · <b class="usd" title="${esc(unitCostTip(u))}">${usd(u.usd)}</b>` : '';
+  return `<div class="uinfo">${(n.models ?? []).map((m) => `<span class="model">${esc(modelName(m))}</span>`).join('')}<span title="${esc(usageTitle(u))}">${esc(usageLine(u))}${cost}</span></div>`;
 }
 const usageTitle = (u) => `Fresh input ${u.input.toLocaleString()} · cache write ${u.cacheWrite.toLocaleString()} · cache read ${u.cacheRead.toLocaleString()} · output ${u.output.toLocaleString()} · ${plural(u.responses, 'response')}`;
 
@@ -2346,10 +2382,24 @@ function renderPath() {
   if (files) setExpandBtn(S.ff.open.size > 0);
   applyFlowZoom();
   const hb = $('#heatBtn');
-  hb.hidden = files;
+  $('#heatWrap').hidden = files;
+  const byCost = heatByCost();
   hb.classList.toggle('on', S.heat);
   hb.setAttribute('aria-pressed', String(S.heat));
-  hb.title = S.heat ? 'Token heat on: tasks and steps glow green to red by tokens used, relative to the rest of the run (H)' : 'Token heat: make tasks and steps glow green to red by tokens used (H)';
+  const what = byCost ? 'their estimated cost' : 'the tokens they used';
+  hb.title = S.heat
+    ? `Heat on: tasks and steps glow green to red by ${what}, relative to the rest of the run. Click to turn it off (H), or point at it to choose`
+    : `Heat: make tasks and steps glow green to red by ${what} (H). Point at it to choose tokens or cost`;
+  for (const b of document.querySelectorAll('[data-heat]')) {
+    const m = b.dataset.heat;
+    const on = m === 'off' ? !S.heat : S.heat && (m === 'usd') === byCost;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+    if (m === 'usd') {
+      b.disabled = !hasCost();
+      b.title = hasCost() ? 'Each task and step by its estimated cost at API list prices' : 'No price is known for the models in this run';
+    }
+  }
   $('#pathSearch').placeholder = files ? 'Filter files and edits' : 'Search steps, files, commands';
   requestAnimationFrame(fitToolbar);
   const glance = S.layout === 'glance';
@@ -2422,25 +2472,39 @@ function renderTokens() {
   }
   const rate = liveRate(u);
   btn.innerHTML = `${SVG('M4 7h16M4 12h10M4 17h6')}<span><b>${tok(freshIn(u))}</b> in</span><span><b>${tok(u.output)}</b> out</span>${
-    u.context ? `<span class="ctxn" title="Context size of the main agent's latest response">ctx <b>${tok(u.context)}</b></span>` : ''
-  }${rate ? `<span class="live">${tok(rate)}/min</span>` : ''}`;
+    u.usd > 0 ? `<span class="mcost" title="${esc(COST_TIP)}">${usd(u.usd)}</span>` : ''
+  }${u.context ? `<span class="ctxn" title="Context size of the main agent's latest response">ctx <b>${tok(u.context)}</b></span>` : ''}${rate ? `<span class="live">${tok(rate)}/min</span>` : ''}`;
   const pop = $('#tokensPop');
   if (pop.hidden) return;
-  const models = Object.entries(u.byModel).sort((a, b) => freshIn(b[1]) + b[1].output - (freshIn(a[1]) + a[1].output));
+  const priced = u.usd > 0;
+  const sp = u.spend;
+  const models = Object.entries(u.byModel).sort((a, b) => (priced ? (b[1].usd ?? 0) - (a[1].usd ?? 0) : 0) || freshIn(b[1]) + b[1].output - (freshIn(a[1]) + a[1].output));
   const totalWork = freshIn(u) + u.output || 1;
-  const row = (label, x, share) => `<tr><td>${label}</td><td>${x.responses}</td><td>${tok(freshIn(x))}</td><td>${tok(x.cacheRead)}</td><td>${tok(x.output)}</td><td class="sh"><i style="width:${Math.max(2, Math.round(share * 100))}%"></i></td></tr>`;
+  const share = (x) => (priced ? (x.usd ?? 0) / u.usd : (freshIn(x) + x.output) / totalWork);
+  const row = (label, x) =>
+    `<tr><td>${label}</td><td>${x.responses}</td><td>${tok(freshIn(x))}</td><td>${tok(x.cacheRead)}</td><td>${tok(x.output)}</td>${priced ? `<td class="c">${x.usd > 0 ? usd(x.usd) : '—'}</td>` : ''}<td class="sh"><i style="width:${Math.max(2, Math.round(share(x) * 100))}%"></i></td></tr>`;
+  const groups = priced ? costGroups(sp) : [];
   pop.innerHTML = `<div class="pop-h">Token usage<span>${plural(u.responses, 'response')}</span></div>
     <div class="pop-tot">
       <div><b>${tok(freshIn(u))}</b><span>input</span><small>${tok(u.input)} fresh + ${tok(u.cacheWrite)} cache write</small></div>
-      <div><b>${tok(u.output)}</b><span>output</span></div>
+      <div><b>${tok(u.output)}</b><span>output</span>${u.thinking ? `<small>${tok(u.thinking)} of it thinking</small>` : ''}</div>
       <div><b>${tok(u.cacheRead)}</b><span>cache reads</span><small>billed at a fraction of input</small></div>
       ${u.context ? `<div><b>${tok(u.context)}</b><span>context now</span><small>${esc(modelName(u.contextModel))}, main agent</small></div>` : ''}
+      ${priced ? `<div><b>${usd(u.usd)}</b><span>estimated cost</span><small>at API list prices${sp?.failed >= 0.01 ? `, ${usd(sp.failed)} on failed actions` : ''}</small></div>` : ''}
     </div>
-    <table class="pop-t"><thead><tr><th>Model</th><th>Resp.</th><th>In</th><th>Cached</th><th>Out</th><th></th></tr></thead>
-      <tbody>${models.map(([m, x]) => row(esc(modelName(m)), x, (freshIn(x) + x.output) / totalWork)).join('')}</tbody></table>
+    <table class="pop-t"><thead><tr><th>Model</th><th>Resp.</th><th>In</th><th>Cached</th><th>Out</th>${priced ? '<th>Cost</th>' : ''}<th></th></tr></thead>
+      <tbody>${models.map(([m, x]) => row(esc(modelName(m)), x)).join('')}</tbody></table>
+    ${
+      groups.length
+        ? `<div class="pop-sec">Where the money went</div>
+    <div class="cseg thin" aria-hidden="true">${groups.map((g) => `<i class="gc${g.slot}" style="flex:${g.sum.toFixed(4)} 1 0"></i>`).join('')}</div>
+    <div class="pop-lg">${groups.map((g) => `<span title="${esc(g.tip)}"><i class="sw gc${g.slot}"></i>${esc(g.label)}<b>${usd(g.sum)}</b></span>`).join('')}</div>`
+        : ''
+    }
     <div class="pop-sec">Tokens per minute <small>(input + cache write + output)</small></div>
     ${rateChart(u)}
-    <div class="pop-note">As reported in the agent's transcripts, subagents included. Shares are by input + output.</div>`;
+    <button type="button" class="btn pop-go" data-usage>Open the Usage view<span>U</span></button>
+    <div class="pop-note">As reported in the agent's transcripts, subagents included. ${priced ? 'Costs are estimates at the Claude API list prices; shares are by cost.' : 'Shares are by input + output.'}</div>`;
 }
 
 function renderHeader() {
@@ -2463,7 +2527,7 @@ function renderHeader() {
   }
   renderTokens();
   void syncWake(); // the run's state decides whether "only while working" holds the lock
-  const shown = S.view === 'actions' ? 'actions' : S.layout;
+  const shown = S.view === 'path' ? S.layout : S.view;
   for (const b of document.querySelectorAll('[data-view]')) b.classList.toggle('on', b.dataset.view === shown);
 }
 
@@ -3174,6 +3238,11 @@ function renderDetail() {
     n.models?.length ? modelsLabel(n) : '',
     n.usage ? `${usageLine(n.usage)} tokens` : '',
   ].filter(Boolean);
+  // What it cost: a unit, all its responses; an action, its call and its result read back.
+  const cost =
+    n.type === 'activity'
+      ? usdSpan(n.usd, 'What this action cost, estimated at API list prices: its call, and its result read back')
+      : usdSpan(n.usage?.usd, unitCostTip(n.usage));
   const chunks = rawFor(n.id);
   const scroll = el.scrollTop;
   const sameNode = el.dataset.shown === n.id;
@@ -3183,7 +3252,7 @@ function renderDetail() {
       <div class="d-top"><span class="d-type">${TYPE_LABEL(n)}</span><span class="badge s-${n.status}">${STATUS_LABEL[n.status] ?? esc(n.status)}</span><span class="grow"></span><button class="ibtn" data-close aria-label="Close (Esc)" title="Close (Esc)">${CLOSE}</button></div>
       <h2>${esc(n.title)}</h2>
       ${n.type === 'goal' && n.intent ? `<div class="d-meta"><span>Intent · ${esc(n.intent)}</span></div>` : ''}
-      <div class="d-meta">${meta.map((m) => `<span>${esc(m)}</span>`).join('')}</div>
+      <div class="d-meta">${meta.map((m, i) => `<span>${esc(m)}${cost && n.usage && i === meta.length - 1 ? ` · ${cost}` : ''}</span>`).join('')}${cost && !n.usage ? cost : ''}</div>
       ${repLine(n)}
       ${crumbHtml(n)}
     </div>
@@ -3211,8 +3280,228 @@ function crumbHtml(n) {
   const chain = ancestors(n.id).slice(1).reverse();
   if (!chain.length) return '';
   const parts = chain.map((c) => `<span title="${esc(c.title)}">${esc(clip(c.title, 60))}</span>`).join('<span>›</span>');
-  const link = S.view === 'actions' ? ` <a data-showpath="${n.id}">Show in path</a>` : '';
+  const link = S.view !== 'path' ? ` <a data-showpath="${n.id}">Show in path</a>` : '';
   return `<div class="crumb">${parts}${link}</div>`;
+}
+
+// ───────────────────────────── usage view
+/**
+ * What the money paid for, in five groups, in a fixed order with a fixed colour each (colour
+ * follows the group, never its rank). Tool kinds the page doesn't know yet count as tools.
+ */
+const COST_GROUPS = [
+  { key: 'tools', label: 'Tools', tip: 'Tool calls the agent wrote, their results read back, and both kept in context' },
+  { key: 'thinking', label: 'Thinking', cats: ['thinking'], tip: 'Thinking the agent wrote, then carried in its context' },
+  { key: 'talk', label: 'Words and messages', cats: ['words', 'prompt', 'plan'], tip: "The agent's words, your messages and its plans" },
+  { key: 'base', label: 'Context overhead', cats: ['base'], tip: 'What every request carries: system prompt, tool definitions, memory, skills, compaction summaries' },
+  { key: 'rebuilt', label: 'Cache rebuilt', cats: ['rebuilt'], tip: 'Context written again after the cache expired (a long pause) or was lost (a model switch)' },
+];
+const CAT_LABEL = {
+  command: 'Commands',
+  edit: 'Edits',
+  write: 'File writes',
+  read: 'Reads',
+  search: 'Searches',
+  web: 'Web',
+  agent: 'Subagent calls',
+  ask: 'Questions to you',
+  user: 'Your answers',
+  other: 'Other tools',
+  thinking: 'Thinking',
+  words: "The agent's words",
+  prompt: 'Your messages',
+  plan: 'Plans',
+  base: 'Context overhead',
+  rebuilt: 'Cache rebuilt',
+};
+const PART_LABEL = { out: 'Written (output)', fresh: 'Read in (new input)', read: 'Kept in context (cache reads)' };
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The run's cost by group, each with its categories, largest first. */
+function costGroups(sp) {
+  const cats = Object.entries(sp?.byCat ?? {})
+    .map(([k, v]) => ({ k, v, sum: v.out + v.fresh + v.read }))
+    .filter((c) => c.sum > 0);
+  const groupOf = (k) => COST_GROUPS.find((g) => g.cats?.includes(k))?.key ?? 'tools';
+  return COST_GROUPS.map((g, i) => {
+    const items = cats.filter((c) => groupOf(c.k) === g.key).sort((a, b) => b.sum - a.sum);
+    return { ...g, slot: i + 1, items, sum: items.reduce((a, c) => a + c.sum, 0) };
+  }).filter((g) => g.sum > 0);
+}
+
+/** A share of a total, for labels: "46%", "4.2%", "<0.1%". */
+function pctOf(x, total) {
+  const p = total > 0 ? (x / total) * 100 : 0;
+  return p >= 10 ? `${Math.round(p)}%` : p >= 0.1 ? `${p.toFixed(1)}%` : p > 0 ? '<0.1%' : '0%';
+}
+
+/**
+ * Named bars on one scale (the largest fills the track), each with its figure: a meter list.
+ * A row with an id opens that task, step, subagent or action.
+ */
+function barList(rows, cls = '') {
+  const max = Math.max(0, ...rows.map((r) => r.value)) || 1;
+  return `<div class="uv-bars">${rows
+    .map((r) => {
+      const open = r.id ? `button type="button" data-select="${r.id}"` : 'div';
+      const close = r.id ? 'button' : 'div';
+      return `<${open} class="uv-bar${r.id ? ' link' : ''}"${r.tip ? ` title="${esc(r.tip)}"` : ''}><span class="uv-n">${r.html ?? esc(r.label)}</span><span class="uv-track"><i class="${cls}" style="width:${Math.max(0.6, (r.value / max) * 100).toFixed(1)}%"></i></span><span class="uv-v">${r.fig}</span><span class="uv-p">${r.sub ?? ''}</span></${close}>`;
+    })
+    .join('')}</div>`;
+}
+
+function renderUsage() {
+  const view = $('#usageView');
+  const u = S.run.usage;
+  if (!u) return void setHTML(view, '<div class="uv-empty">No token usage in this session yet.</div>');
+  const sp = u.spend;
+  const total = u.usd ?? 0;
+  const priced = total > 0;
+  const pct = (x) => pctOf(x, total);
+  const nodes = Object.values(S.nodes);
+  const subs = nodes.filter((n) => n.type === 'subtask' && n.origin === 'subagent');
+  const nErr = S.run.goals.map(N).filter(Boolean).reduce((a, g) => a + (g.stats?.errors ?? 0), 0);
+  const asOf = sp?.asOf ? new Date(`${sp.asOf}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const unpriced = sp?.unpriced?.length ? sp.unpriced.map(modelName).join(', ') : '';
+  const tile = (label, value, small, cls = '') => `<div class="uv-tile ${cls}"><span>${label}</span><b>${value}</b>${small ? `<small>${small}</small>` : ''}</div>`;
+  const sec = (title, body, note = '') => `<section class="uv-sec"><h3>${title}${note ? `<small>${note}</small>` : ''}</h3>${body}</section>`;
+
+  const hero = priced
+    ? `<div class="uv-hero"><span>Estimated cost</span><b>${usd(total)}</b><small>At the Claude API list prices${asOf ? ` of ${esc(asOf)}` : ''}${unpriced ? `. Without ${esc(unpriced)}: no price known` : ''}</small></div>`
+    : `<div class="uv-hero"><span>Tokens</span><b>${tok(freshIn(u) + u.output)}</b><small>${unpriced ? `No price is known for ${esc(unpriced)}, so there is no cost to show.` : 'No cost to show.'}</small></div>`;
+  const kpis = [
+    tile('Tokens', tok(freshIn(u) + u.output), `${tok(freshIn(u))} in · ${tok(u.output)} out${u.thinking ? ` (${tok(u.thinking)} thinking)` : ''} · ${tok(u.cacheRead)} cache reads · ${plural(u.responses, 'response')}`),
+    priced ? tile('Failed actions', usd(sp.failed), `${pct(sp.failed)} of the cost · ${plural(nErr, 'failure')}`, sp.failed > 0 ? 'bad' : '') : '',
+    priced && subs.length ? tile('Subagents', usd(sp.sub), `${pct(sp.sub)} of the cost · ${plural(subs.length, 'subagent')}`) : '',
+  ].join('');
+
+  // Where the money went: the groups as one bar; the chosen one's details below it.
+  let where = '';
+  const groups = priced ? costGroups(sp) : [];
+  if (groups.length) {
+    const g = groups.find((x) => x.key === S.uvGroup) ?? groups[0];
+    const blocks = groups
+      .map(
+        (x) =>
+          `<button type="button" class="uv-blk gc${x.slot}${x === g ? ' sel' : ''}" data-uvgroup="${x.key}" style="flex:${x.sum.toFixed(4)} 1 0" title="${esc(`${x.label}: ${usd(x.sum)} (${pct(x.sum)}). ${x.tip}`)}" aria-label="${esc(`${x.label}: ${usd(x.sum)}, ${pct(x.sum)}`)}">${x.sum / total >= 0.07 ? pct(x.sum) : ''}</button>`,
+      )
+      .join('');
+    const legend = groups.map((x) => `<button type="button" class="uv-lg${x === g ? ' sel' : ''}" data-uvgroup="${x.key}" title="${esc(x.tip)}"><i class="sw gc${x.slot}"></i>${esc(x.label)}<b>${usd(x.sum)}</b></button>`).join('');
+    const split = (v) => `written ${usd(v.out)} · read in ${usd(v.fresh)} · kept in context ${usd(v.read)}`;
+    const rows =
+      g.items.length > 1
+        ? g.items.map((c) => ({ label: CAT_LABEL[c.k] ?? c.k, value: c.sum, fig: usd(c.sum), sub: pct(c.sum), tip: `${CAT_LABEL[c.k] ?? c.k}: ${split(c.v)}` }))
+        : ['out', 'fresh', 'read'].map((p) => ({ label: PART_LABEL[p], value: g.items[0].v[p], fig: usd(g.items[0].v[p]), sub: pct(g.items[0].v[p]) })).filter((r) => r.value > 0);
+    where = sec(
+      'Where the money went',
+      `<div class="uv-seg" role="group" aria-label="Cost by what it paid for">${blocks}</div>
+      <div class="uv-legend">${legend}</div>
+      <div class="uv-drill">
+        <div class="uv-dh"><b>${esc(g.label)}</b><span>${usd(g.sum)} · ${pct(g.sum)} of the cost</span></div>
+        <p class="uv-tip">${esc(g.tip)}.${g.items.length > 1 ? '' : ' By kind of token:'}</p>
+        ${barList(rows, `gc${g.slot}`)}
+      </div>`,
+      'Choose a part for its details',
+    );
+  }
+
+  // By model, effort level, kind of token, and agent.
+  const models = Object.entries(u.byModel).sort((a, b) => (b[1].usd ?? -1) - (a[1].usd ?? -1) || freshIn(b[1]) + b[1].output - (freshIn(a[1]) + a[1].output));
+  const modelT = `<table class="uv-t"><thead><tr><th>Model</th><th>Responses</th><th>In</th><th>Cached</th><th>Out</th>${priced ? '<th>Cost</th><th></th>' : ''}</tr></thead><tbody>${models
+    .map(
+      ([m, x]) =>
+        `<tr><td>${esc(modelName(m))}</td><td>${x.responses.toLocaleString('en-US')}</td><td>${tok(freshIn(x))}</td><td>${tok(x.cacheRead)}</td><td>${tok(x.output)}</td>${priced ? `<td><b>${x.usd > 0 ? usd(x.usd) : '—'}</b></td><td class="p">${x.usd > 0 ? pct(x.usd) : ''}</td>` : ''}</tr>`,
+    )
+    .join('')}</tbody></table>`;
+  const effRank = (k) => (EFFORTS.includes(k) ? EFFORTS.indexOf(k) : k ? 90 : 99);
+  const eff = priced ? Object.entries(sp.byEffort).filter(([, v]) => v > 0) : [];
+  const effRows = eff
+    .sort((a, b) => effRank(a[0]) - effRank(b[0]))
+    .map(([k, v]) => ({ label: k ? k[0].toUpperCase() + k.slice(1) : 'Not recorded', value: v, fig: usd(v), sub: pct(v) }));
+  const partRows = priced
+    ? [
+        ['input', 'Fresh input'],
+        ['write5m', 'Cache writes, 5 min'],
+        ['write1h', 'Cache writes, 1 hour'],
+        ['read', 'Cache reads'],
+        ['output', 'Output'],
+      ]
+        .map(([k, label]) => ({ label, value: sp.byPart[k], fig: usd(sp.byPart[k]), sub: pct(sp.byPart[k]) }))
+        .filter((r) => r.value > 0)
+    : [];
+  const subRows = subs.filter((n) => n.usage?.usd > 0).sort((a, b) => b.usage.usd - a.usage.usd);
+  const agentRows = [
+    { label: 'Main agent', value: total - sp?.sub, fig: usd(total - sp?.sub), sub: pct(total - sp?.sub) },
+    ...subRows.slice(0, 8).map((n) => ({
+      id: n.id,
+      html: `${esc(clip(n.title.replace(/^Subagent:\s*/, ''), 70))}${n.models?.length ? `<small>${esc(modelsLabel(n))}</small>` : ''}`,
+      value: n.usage.usd,
+      fig: usd(n.usage.usd),
+      sub: pct(n.usage.usd),
+      tip: `${n.title}\n${usageLine(n.usage)} tokens${n.usage.failUsd > 0 ? `\n${usd(n.usage.failUsd)} on failed actions` : ''}`,
+    })),
+  ];
+  const grid = [
+    sec('By model', modelT),
+    effRows.length && effRows.some((r) => r.label !== 'Not recorded') ? sec('By effort level', barList(effRows)) : '',
+    partRows.length ? sec('By kind of token', barList(partRows)) : '',
+    priced && subRows.length ? sec('Main agent and subagents', barList(agentRows) + (subRows.length > 8 ? `<p class="uv-more">and ${plural(subRows.length - 8, 'more subagent')}</p>` : '')) : '',
+  ].join('');
+
+  // Tasks, failed attempts and actions, costliest first: each opens in the side panel.
+  let lists = '';
+  if (priced) {
+    const goals = S.run.goals
+      .map(N)
+      .filter((g) => g?.usage?.usd > 0)
+      .sort((a, b) => b.usage.usd - a.usage.usd);
+    const taskRows = goals.slice(0, 10).map((g) => ({
+      id: g.id,
+      label: clip(g.title, 110),
+      value: g.usage.usd,
+      fig: usd(g.usage.usd),
+      sub: pct(g.usage.usd),
+      tip: `${g.title}\n${usageLine(g.usage)} tokens${g.usage.failUsd > 0 ? `\n${usd(g.usage.failUsd)} on failed actions` : ''}`,
+    }));
+    if (taskRows.length) lists += sec('Tasks', barList(taskRows) + (goals.length > 10 ? `<p class="uv-more">and ${plural(goals.length - 10, 'more task')}</p>` : ''), 'costliest first');
+    const failSteps = nodes.filter((n) => n.type === 'step' && n.usage?.failUsd > 0).sort((a, b) => b.usage.failUsd - a.usage.failUsd);
+    if (sp.failed > 0)
+      lists += sec(
+        'Failed attempts',
+        `<p class="uv-tip">Each failed action costs its call and its error read back, whether or not something worked afterwards: ${usd(sp.failed)} in all, ${pct(sp.failed)} of the cost.</p>${barList(
+          failSteps.slice(0, 8).map((s) => ({
+            id: s.id,
+            html: `${isRepeated(s) ? repeatIcon() : ''}${esc(clip(s.title, 80))}<small>${esc(clip(N(s.parent)?.title ?? '', 70))}</small>`,
+            value: s.usage.failUsd,
+            fig: usd(s.usage.failUsd),
+            sub: plural(failsOf(s), 'failure'),
+            tip: `${s.title}\n${plural(failsOf(s), 'failure')}${isRepeated(s) ? ', failing repeatedly' : ''}`,
+          })),
+          'bad',
+        )}${failSteps.length > 8 ? `<p class="uv-more">and ${plural(failSteps.length - 8, 'more step')}</p>` : ''}`,
+        'steps by what their failures cost',
+      );
+    const acts = nodes.filter((n) => n.type === 'activity' && n.usd > 0).sort((a, b) => b.usd - a.usd);
+    if (acts.length)
+      lists += sec(
+        'Costliest actions',
+        `<p class="uv-tip">An action's own cost: its call, and its result read back. Keeping it in context afterwards counts under its kind, above.</p>${barList(
+          acts.slice(0, 10).map((a) => ({
+            id: a.id,
+            html: `${esc(clip(a.title, 90))}<small>${esc(CAT_LABEL[a.kind] ?? a.kind ?? '')}${a.status === 'failed' ? ' · failed' : ''}</small>`,
+            value: a.usd,
+            fig: usd(a.usd),
+            sub: pct(a.usd),
+            tip: a.title,
+          })),
+        )}`,
+      );
+  }
+
+  const note = `<p class="uv-note">Each response's tokens come from the transcript, so its cost is exact for its prices; how it splits among actions is estimated from the size of what was written and read. ${
+    sp?.custom?.length ? `Your own prices for ${esc(sp.custom.map(modelName).join(', '))}. ` : ''
+  }Not included: calls Claude Code makes that its transcript doesn't record (compaction summaries, titles), and web searches. On a Pro or Max plan you don't pay per token: this is what the same work would cost on the API.</p>`;
+  setHTML(view, `<div class="uv"><div class="uv-top">${hero}<div class="uv-kpis">${kpis}</div></div>${where}<div class="uv-grid">${grid}</div>${lists}${note}</div>`);
 }
 
 // ───────────────────────────── actions view
@@ -3383,7 +3672,7 @@ function renderActions() {
 function setView(v) {
   const layout = v === 'glance' || v === 'simple' || v === 'detailed' || v === 'files' ? v : S.layout;
   const view = layout === v ? 'path' : v;
-  if (view !== 'path' && view !== 'actions') return;
+  if (view !== 'path' && view !== 'actions' && view !== 'usage') return;
   const isGlance = (vw, l) => vw === 'path' && l === 'glance';
   const apply = () => {
     S.layout = layout;
@@ -3422,7 +3711,7 @@ function setView(v) {
 
 function writeHash() {
   if (!S.runId) return;
-  history.replaceState(null, '', `#run=${S.runId}${S.view === 'actions' ? '&view=actions' : ''}`);
+  history.replaceState(null, '', `#run=${S.runId}${S.view !== 'path' ? `&view=${S.view}` : ''}`);
 }
 
 function toast(text) {
@@ -3524,18 +3813,20 @@ function render() {
   }
   pane.classList.toggle('glance-on', glance);
   $('#tbActions').hidden = $('#actionsView').hidden = !has || S.view !== 'actions';
+  $('#tbUsage').hidden = $('#usageView').hidden = !has || S.view !== 'usage';
   if (has) {
     const top = pane.scrollTop;
     loadActions();
     renderOverview();
     if (S.view === 'path') renderPath();
+    else if (S.view === 'usage') renderUsage();
     else renderActions();
     pane.scrollTop = back ?? top;
   }
   renderDetail();
   syncAnimations();
   requestAnimationFrame(updateToEnd);
-  if (!has || !S.follow) return;
+  if (!has || !S.follow || S.view === 'usage') return;
   if (S.view === 'actions') {
     pane.scrollTop = pane.scrollHeight;
     return;
@@ -4497,6 +4788,17 @@ function toggleHeat() {
   schedule();
 }
 
+/** Heat by tokens ('tok') or by estimated cost ('usd'), or off. */
+function setHeat(mode) {
+  S.heat = mode !== 'off';
+  if (S.heat) {
+    S.heatBy = mode;
+    localStorage.setItem('lucidly.heatBy', mode);
+  }
+  localStorage.setItem('lucidly.heat', S.heat ? '1' : '0');
+  schedule();
+}
+
 function togglePin() {
   S.pinOv = !S.pinOv;
   localStorage.setItem('lucidly.pinOverview', S.pinOv ? '1' : '0');
@@ -4599,8 +4901,18 @@ document.addEventListener('click', (e) => {
   if (on('#soundPop')) return;
   if (on('#emptyOpen')) return void openPicker();
   if ((el = on('[data-view]'))) return setView(el.dataset.view);
+  if (on('[data-usage]')) {
+    toggleTokens(false);
+    return setView('usage');
+  }
+  if ((el = on('[data-uvgroup]'))) {
+    S.uvGroup = el.dataset.uvgroup;
+    return schedule();
+  }
+  if ((el = on('#usageView [data-select]'))) return select(el.dataset.select);
   if (on('[data-pin]')) return togglePin();
   if (on('#heatBtn')) return toggleHeat();
+  if ((el = on('[data-heat]'))) return setHeat(el.dataset.heat);
   if (on('#themeBtn')) return cycleTheme();
   if ((el = on('[data-fz]'))) return zoomFlow(Number(el.dataset.fz));
   if (on('[data-fsel]')) {
@@ -5081,11 +5393,11 @@ document.addEventListener('keydown', (e) => {
   } else if (glance && (e.key === 'f' || e.key === 'End')) glanceMove(0);
   else if (e.key === 'f' || e.key === 'End') jumpToEnd();
   else if (e.key === 'v') {
-    const order = ['glance', 'simple', 'detailed', 'files', 'actions'];
-    setView(order[(order.indexOf(S.view === 'actions' ? 'actions' : S.layout) + 1) % order.length]);
-  }
+    const order = ['glance', 'simple', 'detailed', 'files', 'actions', 'usage'];
+    setView(order[(order.indexOf(S.view === 'path' ? S.layout : S.view) + 1) % order.length]);
+  } else if (e.key === 'u' && S.run) setView(S.view === 'usage' ? 'path' : 'usage');
   else if (e.key === 'e' && S.view === 'path') $('#expandAll').click();
-  else if (e.key === '/') {
+  else if (e.key === '/' && S.view !== 'usage') {
     e.preventDefault();
     $(S.view === 'path' ? '#pathSearch' : '#actionsSearch').focus();
   } else if (e.key === 'o') openPicker();
@@ -5116,6 +5428,7 @@ setInterval(() => S.run && renderHeader(), 15000);
   const m = /run=([\w-]+)/.exec(location.hash);
   const { runs } = await fetch('/api/runs').then((r) => r.json());
   if (location.hash.includes('view=actions')) S.view = 'actions';
+  else if (location.hash.includes('view=usage')) S.view = 'usage';
   const kept = loadTabs();
   let active = null;
   for (const [i, k] of kept.tabs.entries()) {
