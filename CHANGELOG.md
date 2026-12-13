@@ -4,6 +4,8 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-13
+
 ### Added
 
 - **Changes, in the side panel:** a task, step or subagent that changed files starts with the files it changed (its subagents' changes included), with the number of edits and the lines removed and added. Click a file for its diffs, in order, or use *Show all diffs*. With heat on, a step that glows red is one click from what it produced. *Open in Files* shows a file in Files, with every change made to it in the run.
@@ -107,6 +109,7 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 First public release.
 
+[0.6.1]: https://github.com/vale-dinap/lucidly/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/vale-dinap/lucidly/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/vale-dinap/lucidly/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/vale-dinap/lucidly/compare/v0.4.0...v0.5.0
