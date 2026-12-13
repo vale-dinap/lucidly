@@ -4,6 +4,15 @@ All notable changes to Lucidly are listed here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Added
+
+- **Changes, in the side panel:** a task, step or subagent that changed files starts with the files it changed (its subagents' changes included), with the number of edits and the lines removed and added. Click a file for its diffs, in order, or use *Show all diffs*. With heat on, a step that glows red is one click from what it produced. *Open in Files* shows a file in Files, with every change made to it in the run.
+- In Files, the step behind each change is a link: click it to open that step, and its Changes, in the side panel.
+
+### Fixed
+
+- In Files, an open file's arrow pointed left instead of down.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added

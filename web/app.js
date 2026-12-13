@@ -72,6 +72,8 @@ const S = {
   /** Script blocks shown reformatted, by block key. */
   reformat: new Set(),
   closedSecs: new Set(),
+  /** Files whose diffs are shown in a task's or step's Changes section, as "nodeId|file". */
+  chg: new Set(),
   // actions view
   actions: null,
   actionsStale: true,
@@ -630,10 +632,13 @@ setInterval(checkHealth, 30000);
 addEventListener('load', checkHealth);
 
 // ───────────────────────────── file edits: every change to every file, at a glance
-/** Edits and writes grouped by file, with their totals. A command that changed several files counts for each. */
-function fileEdits() {
+/**
+ * Edits and writes grouped by file, with their totals (of the whole run, or of the rows given), in
+ * the order the files were first changed. A command that changed several files counts for each.
+ */
+function fileEdits(rows = liveActions()) {
   const map = new Map();
-  for (const r of liveActions()) {
+  for (const r of rows) {
     if ((r.kind !== 'edit' && r.kind !== 'write') || !r.files?.length) continue;
     for (const path of r.files) {
       const key = relPath(path);
@@ -673,12 +678,103 @@ function fileSpark(f, index, total) {
   return `<svg class="fspark" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><rect x="0" y="4.5" width="100" height="1" class="k-base"/>${ticks}</svg>`;
 }
 
-function editDiff(r) {
-  const chunks = rawFor(r.id);
+/**
+ * An edit's change, as a diff. Taken from chunks already loaded when they hold it (a step's
+ * transcript has its actions'), else loaded on its own.
+ */
+function editDiff(r, have = null) {
+  const own = have?.some((x) => x.kind === 'tool' && x.node === r.id);
+  const chunks = own ? have : rawFor(r.id);
   if (!chunks) return '<div class="loading">Loading the change…</div>';
   const c = chunks.find((x) => x.kind === 'tool' && x.node === r.id);
   const res = chunks.find((x) => x.kind === 'result' && x.node === r.id);
   return c ? inputHtml(c, N(r.id) ?? r, res) : '<div class="loading">No change recorded.</div>';
+}
+
+/** The step an edit was made in (or its task, for an edit outside any step), as a link to it. */
+function editWhere(r, text) {
+  const id = r.stepId ?? r.goalId;
+  if (!id) return `<span class="fe-where">${text}</span>`;
+  const tip = `Open the ${r.stepId ? 'step' : 'task'} this change was made in:\n${r.step ?? r.goal ?? ''}`;
+  return `<button type="button" class="fe-where" data-fstep="${id}" title="${esc(tip)}"><span class="fe-wt">${text}</span></button>`;
+}
+
+/** Edits and writes made inside a task, step or subtask (its subagents' included), by file. */
+function changesIn(n) {
+  if (!S.actions || !n || n.type === 'activity' || n.type === 'note') return [];
+  const inside = (r) => (n.type === 'goal' ? r.goalId === n.id : r.stepId === n.id || ancestors(r.id).some((a) => a.id === n.id));
+  const files = fileEdits(liveActions().filter((r) => (r.kind === 'edit' || r.kind === 'write') && r.files?.length && inside(r)));
+  // The project's files first, in the order they were first changed; scratch files and the like after.
+  return [...files.filter((f) => f.inside), ...files.filter((f) => !f.inside)];
+}
+
+/**
+ * Shows a file in Files, by file, its card open on its whole history: brought into view with a
+ * brief glow, once it is drawn. The side panel stays as it was.
+ */
+function openInFiles(key) {
+  const f = fileEdits().find((x) => x.key === key);
+  S.ff.layout = 'files';
+  S.ff.open.add(key);
+  if (f && !f.inside) S.ff.outside = true;
+  // A search that would hide the file is cleared.
+  const q = pathQuery();
+  if (q && !key.toLowerCase().includes(q)) {
+    S.pf.q = '';
+    $('#pathSearch').value = '';
+  }
+  S.follow = false;
+  setView('files');
+  // Its top just under the Files header (which sticks under the toolbar, itself under a pinned
+  // overview), measured: those move as the overview folds when the pane scrolls.
+  const place = (card) => {
+    const pane = $('#pane');
+    const under = $('#pathView .fsum')?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().top;
+    const dy = card.getBoundingClientRect().top - under - 10;
+    if (Math.abs(dy) > 2) pane.scrollTop += dy;
+  };
+  let tries = 90; // drawn on the next frame, or once the switch out of Glance has played
+  const show = () => {
+    const card = [...document.querySelectorAll('#pathView .fcard.open')].find((c) => c.querySelector('[data-file]')?.dataset.file === key);
+    if (!card || document.documentElement.classList.contains('vt-glance')) return void (tries-- > 0 && requestAnimationFrame(show));
+    place(card);
+    card.classList.add('flash');
+    // Once more after the overview has settled (scrolling can fold it).
+    setTimeout(() => card.isConnected && place(card), 250);
+  };
+  requestAnimationFrame(show);
+}
+
+/** A task's or step's Changes section: the files it changed, each opening into its diffs. */
+function changesHtml(n, files, have) {
+  const rows = files.map((f) => {
+    const k = `${n.id}|${f.key}`;
+    const open = S.chg.has(k);
+    const shown = f.inside ? f.key : shortPath(f.key);
+    const slash = shown.lastIndexOf('/');
+    const head = `<div class="cg-r"><button type="button" class="fh cg-h${open ? ' open' : ''}" data-chg="${esc(k)}" aria-expanded="${open}" title="${esc(f.path)}">
+      ${CHEV}
+      <span class="fpath"><span class="fdir">${esc(shown.slice(0, slash + 1))}</span><b>${esc(shown.slice(slash + 1))}</b></span>
+      ${f.failed ? `<span class="ftag bad" title="${plural(f.failed, 'change')} failed, with nothing succeeding after in the same step">${f.failed} failed</span>` : ''}
+      <span class="grow"></span>
+      ${f.edits.length > 1 ? `<span class="fcount">${plural(f.edits.length, 'edit')}</span>` : ''}
+      <span class="fdiff">${diffBadge(f.del, f.add)}</span>
+    </button><button type="button" class="cg-files" data-chgfile="${esc(f.key)}" title="Open this file in Files: every change made to it in the run">Open in Files</button></div>`;
+    if (!open) return head;
+    const edits = f.edits
+      .map(
+        (r) => `<div class="fe cg-e s-${r.status}">
+          <span class="fe-t">${esc(clock(r.startedAt))}</span>
+          <span class="fe-k">${r.kind === 'write' ? 'Write' : 'Edit'}</span>
+          <span class="fe-m"><span class="fe-title">${esc(r.title)}</span>${r.subagent ? '<span class="tag agent">subagent</span>' : ''}${failBadge(r)}</span>
+          <span class="fe-d">${diffStat(r)}</span>
+          <span class="as">${stMark(r)}</span>
+        </div><div class="fe-diff">${editDiff(r, have)}</div>`,
+      )
+      .join('');
+    return `${head}<div class="cg-b">${edits}</div>`;
+  });
+  return `<div class="cg">${rows.join('')}</div>`;
 }
 
 /** Every edit in time order, newest first: the same file shows once per change. */
@@ -707,7 +803,7 @@ function historyHtml(files, ql) {
     out.push(`<div class="fe fe-hist${sel} s-${r.status}" data-fe="${r.id}" title="${esc(f.path)}">
       <span class="fe-t">${esc(clock(r.startedAt))}</span>
       <span class="fe-k">${r.kind === 'write' ? 'Write' : 'Edit'}</span>
-      <span class="fe-m"><span class="fpath"><span class="fdir">${hl(dir)}</span><b>${hl(base)}</b></span>${r.subagent ? `<span class="tag agent">subagent</span>` : ''}${failBadge(r)}<span class="fe-where">${esc(clip(r.step ?? r.title, 80))}</span></span>
+      <span class="fe-m"><span class="fpath"><span class="fdir">${hl(dir)}</span><b>${hl(base)}</b></span>${r.subagent ? `<span class="tag agent">subagent</span>` : ''}${failBadge(r)}${editWhere(r, esc(clip(r.step ?? r.goal ?? r.title, 80)))}</span>
       <span class="fe-d">${diffStat(r)}</span>
       <span class="as">${stMark(r)}</span>
     </div>${S.ff.histDiffs ? `<div class="fe-diff">${editDiff(r)}</div>` : ''}`);
@@ -764,7 +860,7 @@ function filesHtml(q) {
       const created = f.edits[0].kind === 'write';
       const inline = S.ff.diffs.has(f.key);
       const head = `<div class="fh${open ? ' open' : ''}" data-file="${esc(f.key)}" title="${esc(f.path)}">
-        <span class="chev">${CHEV}</span>
+        ${CHEV}
         <span class="fpath"><span class="fdir">${hl(dir)}</span><b>${hl(base)}</b></span>
         ${created ? '<span class="ftag" title="The first change was a full write: probably created in this run">written</span>' : ''}
         ${f.failed ? `<span class="ftag bad" title="${plural(f.failed, 'edit')} failed, with nothing succeeding after in the same step">${f.failed} failed</span>` : ''}        <span class="grow"></span>
@@ -781,7 +877,7 @@ function filesHtml(q) {
           return `<div class="fe${sel} s-${r.status}" data-fe="${r.id}">
             <span class="fe-t">${esc(clock(r.startedAt))}</span>
             <span class="fe-k">${r.kind === 'write' ? 'Write' : 'Edit'}</span>
-            <span class="fe-m"><span class="fe-title">${hl(r.title)}</span>${r.subagent ? `<span class="tag agent">subagent</span>` : ''}${failBadge(r)}<span class="fe-where">${where}</span></span>
+            <span class="fe-m"><span class="fe-title">${hl(r.title)}</span>${r.subagent ? `<span class="tag agent">subagent</span>` : ''}${failBadge(r)}${editWhere(r, where)}</span>
             <span class="fe-d">${diffStat(r)}</span>
             <span class="as">${stMark(r)}</span>
           </div>${inline ? `<div class="fe-diff">${editDiff(r)}</div>` : ''}`;
@@ -2553,7 +2649,8 @@ function rawFor(id) {
       } finally {
         entry.loading = false;
         entry.at = Date.now();
-        if (S.selected === id) renderDetail();
+        // The panel shows it: the item itself, or a task or step whose Changes hold this edit.
+        if (S.selected && ancestors(id).some((a) => a.id === S.selected)) renderDetail();
         if (S.view === 'path' && S.layout === 'files') schedule();
       }
     }, entry.chunks ? wait : 0);
@@ -3248,6 +3345,16 @@ function renderDetail() {
   const sameNode = el.dataset.shown === n.id;
   const ctx = n.type !== 'activity' ? tagsHtml(n.context, 60) : '';
   const hasActs = chunks?.some((c) => c.kind === 'tool');
+  // What a task or step changed, file by file: from a step that cost a lot to what it produced.
+  const changes = changesIn(n);
+  let chg = '';
+  if (changes.length) {
+    const all = changes.every((f) => S.chg.has(`${n.id}|${f.key}`));
+    const add = changes.reduce((a, f) => a + f.add, 0);
+    const del = changes.reduce((a, f) => a + f.del, 0);
+    const ctl = `${diffBadge(del, add)}<a data-chgall="${n.id}">${all ? 'Hide diffs' : 'Show all diffs'}</a>`;
+    chg = secHtml('chg', `Changes <span class="d-n">${plural(changes.length, 'file')}</span>`, changesHtml(n, changes, chunks), ctl);
+  }
   el.innerHTML = `<div class="d-head">
       <div class="d-top"><span class="d-type">${TYPE_LABEL(n)}</span><span class="badge s-${n.status}">${STATUS_LABEL[n.status] ?? esc(n.status)}</span><span class="grow"></span><button class="ibtn" data-close aria-label="Close (Esc)" title="Close (Esc)">${CLOSE}</button></div>
       <h2>${esc(n.title)}</h2>
@@ -3256,6 +3363,7 @@ function renderDetail() {
       ${repLine(n)}
       ${crumbHtml(n)}
     </div>
+    ${chg}
     ${ctx ? secHtml('ctx', 'Working with', ctx) : ''}
     ${secHtml('tr', 'Transcript', chunks ? transcriptHtml(n.id, chunks) : '<div class="loading">Loading…</div>', hasActs ? '<a data-acts="open">Expand all</a><a data-acts="close">Collapse all</a>' : '')}`;
   el.dataset.shown = n.id;
@@ -3843,7 +3951,7 @@ function connect(runId, restore = null) {
   S.es?.close();
   // A session opens at the top, on the timeline; the arrow button (or F) jumps to the end.
   Object.assign(S, { runId, run: null, nodes: {}, selected: null, follow: false, raw: new Map(), lastFollowTarget: null, expandAll: null, firstPaint: true, seenActs: null });
-  for (const set of [S.openGoals, S.closedGoals, S.openSteps, S.closedSteps, S.allActs, S.openActs, S.closedActs]) set.clear();
+  for (const set of [S.openGoals, S.closedGoals, S.openSteps, S.closedSteps, S.allActs, S.openActs, S.closedActs, S.chg]) set.clear();
   Object.assign(S, { actions: null, actionsStale: true, actionsLimit: 400, stripRows: [], zoom: { a: 0, b: 1 } });
   // Back on a tab: its place is put back once its data is in (see restoreTab).
   S.restore = restore;
@@ -4964,10 +5072,31 @@ document.addEventListener('click', (e) => {
     else S.ff.diffs.add(k);
     return schedule();
   }
+  // From an edit to the step (or task) it was made in.
+  if ((el = on('[data-fstep]'))) return select(el.dataset.fstep);
   if ((el = on('[data-fe]'))) {
     S.follow = false;
     S.selected = el.dataset.fe;
     return schedule();
+  }
+  if ((el = on('[data-chg]'))) {
+    const k = el.dataset.chg;
+    if (S.chg.has(k)) S.chg.delete(k);
+    else S.chg.add(k);
+    return renderDetail();
+  }
+  // From a step's Changes to the file in Files, opened, with its whole history.
+  if ((el = on('[data-chgfile]'))) return openInFiles(el.dataset.chgfile);
+  if ((el = on('[data-chgall]'))) {
+    e.preventDefault(); // don't fold the section it sits in
+    const id = el.dataset.chgall;
+    const keys = changesIn(N(id)).map((f) => `${id}|${f.key}`);
+    const all = keys.every((k) => S.chg.has(k));
+    for (const k of keys) {
+      if (all) S.chg.delete(k);
+      else S.chg.add(k);
+    }
+    return renderDetail();
   }
   if ((el = on('[data-file]'))) {
     const k = el.dataset.file;
